@@ -19,21 +19,38 @@ InkEra Studio is an ambitious open-source desktop application designed specifica
 
 Instead of dealing with scattered image files, InkEra provides a **Print Simulation Engine** and a structured workspace. It manages your chapters, page spreads (Left/Right offset), metadata, and reading directions seamlessly, allowing you to focus entirely on your art and story.
 
+## Why InkEra? (The Vision)
+
+We are building features that make InkEra stand out as the ultimate open-source alternative for digital storytelling:
+
+*   **Dual-Canvas Editing (Planned):** Seamlessly draw on double-page spreads simultaneously. No more guessing how your two-page action panel will look when printed. We aim to offer this advanced feature—often locked behind expensive paywalls in proprietary software—completely free and natively.
+*   **Generative AI Integration (Planned):** A built-in AI Lasso tool. Select an area, type a prompt (e.g., "draw a cyberpunk cityscape background"), and let the engine generate it directly on your canvas. A workflow similar to Photoshop's Generative Fill, built right into your open-source manga studio.
+*   **InkEra Web & Brush Marketplace (Planned):** A fully integrated web ecosystem. Share your projects, discover new manga, and most importantly, share custom brushes via QR codes. Scan a QR code from the built-in "Marketplace" to instantly import a brush configuration (inspired by the community-driven aspect of ibisPaint).
+*   **Real-time Collaborative Drawing (Planned):** Connect to a server and draw on the same canvas with two or more artists simultaneously. Perfect for co-authors, inking/storyboarding duos, or just having fun with friends.
+
+---
+
 ## Screenshots
 
-|                      Home Dashboard & Gallery                      |                      Chapter & Print Simulation Management                      |
-| :----------------------------------------------------------------: | :-----------------------------------------------------------------------------: |
-| ![Main Gallery]() | ![Chapter Detail]() |
+|                      Home Dashboard & Main Menu                      |                      Main Image Gallery                      |
+| :------------------------------------------------------------------: | :----------------------------------------------------------: |
+| <img src="https://github.com/user-attachments/assets/7a20203e-9af8-4247-9faf-023c54f992cf" width="500"> | <img src="https://github.com/user-attachments/assets/16b14467-5695-488e-a4ca-1139e4ba2daa" width="500"> |
 
-|                      Native UI & Dark Theme                      |                     Core Drawing Engine & C++ Workspace                     |
-| :--------------------------------------------------------------: | :-------------------------------------------------------------------------: |
-| ![UI Elements]() | ![Drawing Canvas]() |
+|                      Manga Series Gallery                       |                      Manga Series Detail                       |
+| :-------------------------------------------------------------: | :------------------------------------------------------------: |
+| <img src="https://github.com/user-attachments/assets/b35bc5f1-74fb-482d-8649-a2a9a9f4c326" width="500"> | <img src="https://github.com/user-attachments/assets/36697c85-e4f5-44d5-b8d8-45b6b52cd8fc" width="500"> |
+
+|                      Chapter & Print Spread Management                      |                      Drawing Engine & C++ Workspace                      |
+| :-------------------------------------------------------------------------: | :----------------------------------------------------------------------: |
+| <img src="https://github.com/user-attachments/assets/f8d5e346-8545-4e4f-89c7-178a1352ef7f" width="500"> | <img src="https://github.com/user-attachments/assets/b0f80871-6c2f-486b-8407-fa2a6a537c45" width="500"> |
+
+---
 
 ## Features
 
 ### Currently Implemented (v0.1-alpha)
 *   **High-Performance C++ Rendering:** Custom drawing engine compiled via CMake and communicating with JavaFX through the new Project Panama (FFM API) for zero-copy memory (Arena) operations.
-*   **Anti-Aliased Brush Engine:** Features a custom accumulator-based stroke pathing with Max-Alpha blending (SrcOver) for smooth, non-destructive brush strokes and Krita-style eraser toggle mechanics.
+*   **Anti-Aliased Brush Engine:** Features a custom accumulator-based stroke pathing with Max-Alpha blending (SrcOver) for smooth, non-destructive brush strokes, Bezier spline smoothing, and Krita-style eraser toggle mechanics.
 *   **Advanced Project Scaffolding:** Automatically creates organized folder hierarchies (`.inkera/`, `Episodes/`) for new series.
 *   **Print Simulation Engine:** A dynamic pagination system that calculates Left/Right page spreads based on the reading direction (Manga RTL or Comic LTR) and offset.
 *   **Payload/Registry Separation:** Heavy project data is stored locally in `.inkepisode/meta.json` files, keeping the main app registry lightning fast.
@@ -41,10 +58,10 @@ Instead of dealing with scattered image files, InkEra provides a **Print Simulat
 *   **Native Linux UI Integration:** Undecorated custom title bars with KDE/KWin compatibility and a premium dark theme.
 
 ### Planned Roadmap
-*   **[v0.5-beta] Core Drawing Expansion:** Advanced layer management, Bezier spline interpolation for ultra-smooth tablet inputs, and fill tools.
+*   **[v0.5-beta] Core Drawing Expansion:** Advanced layer management, custom brush engine presets, and fill tools.
 *   **[v0.8-beta] Advanced Tools:** Selection tools, vector lines, text/balloon engine, and screen-tones.
 *   **[v1.0-stable] Publishing Pipeline:** Export to CBZ, PDF, and standard Webtoon vertical-scroll formats. Cloud sync integration.
-*   **[v2.0] Plugin System:** Support for community-driven scripts and custom brush packs.
+*   **[v2.0] Plugin & Collaboration System:** Multi-user server integration, Web ecosystem linkage, and AI toolsets.
 
 ## Installation & Build Guide (Linux)
 
