@@ -38,7 +38,7 @@ We are building features that make InkEra stand out as the ultimate open-source 
 
 |                      Manga Series Gallery                       |                      Manga Series Detail                       |
 | :-------------------------------------------------------------: | :------------------------------------------------------------: |
-| <img src="https://github.com/user-attachments/assets/b35bc5f1-74fb-482d-8649-a2a9a9f4c326" width="500"> | <img src="https://github.com/user-attachments/assets/36697c85-e4f5-44d5-b8d8-45b6b52cd8fc" width="500"> |
+| <img src="https://github.com/user-attachments/assets/146d0730-2e93-49b2-89ea-00f5ba18a7cb" width="500"> | <img src="https://github.com/user-attachments/assets/36697c85-e4f5-44d5-b8d8-45b6b52cd8fc" width="500"> |
 
 |                      Chapter & Print Spread Management                      |                      Drawing Engine & C++ Workspace                      |
 | :-------------------------------------------------------------------------: | :----------------------------------------------------------------------: |
