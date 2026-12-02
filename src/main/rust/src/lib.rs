@@ -185,7 +185,7 @@ pub extern "C" fn clearCanvas(
     pixel_buffer: *mut u32,
     width: i32,
     height: i32,
-    _color_argb: u32,
+    color_argb: u32,
 ) {
     ffi_guard((), || {
         if pixel_buffer.is_null() {
@@ -196,6 +196,11 @@ pub extern "C" fn clearCanvas(
                 return;
             };
             engine.reset_canvas(width, height);
+            if color_argb != 0xFFFF_FFFF {
+                if let Some(layer) = engine.layer_manager.get_active_layer_mut() {
+                    layer.pixels_mut().fill(color_argb);
+                }
+            }
             engine.layer_manager.render(pixel_buffer, buffer_len(width, height));
         }
     });
@@ -847,6 +852,145 @@ pub extern "C" fn renderGuideMesh(
                 color_argb,
                 stroke_size,
             );
+
+            engine
+                .layer_manager
+                .render(pixel_buffer, buffer_len(width, height));
+            true
+        }
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn drawGroundGrid(
+    engine_handle: InkEraEngineHandle,
+    pixel_buffer: *mut u32,
+    width: i32,
+    height: i32,
+    half_extent: f32,
+    spacing: f32,
+    rot_x: f32,
+    rot_y: f32,
+    rot_z: f32,
+    scale: f32,
+    fov_distance: f32,
+    color_argb: u32,
+    stroke_size: i32,
+) -> bool {
+    ffi_guard(false, || {
+        if pixel_buffer.is_null() {
+            return false;
+        }
+        unsafe {
+            let Some(engine) = engine_from_handle(engine_handle) else {
+                return false;
+            };
+            let can_draw = engine
+                .layer_manager
+                .get_active_layer_mut()
+                .map_or(false, |l| l.is_visible());
+            if !can_draw {
+                return false;
+            }
+            let Some(active_layer) = engine.layer_manager.get_active_layer_mut() else {
+                return false;
+            };
+            mesh_loader::draw_ground_grid(
+                active_layer,
+                &mut engine.pencil,
+                half_extent,
+                spacing,
+                rot_x,
+                rot_y,
+                rot_z,
+                scale,
+                fov_distance,
+                color_argb,
+                stroke_size,
+            );
+            engine
+                .layer_manager
+                .render(pixel_buffer, buffer_len(width, height));
+            true
+        }
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn renderScenePreview(
+    engine_handle: InkEraEngineHandle,
+    pixel_buffer: *mut u32,
+    width: i32,
+    height: i32,
+    bg_argb: u32,
+    show_grid: bool,
+    grid_half_extent: f32,
+    grid_spacing: f32,
+    grid_color_argb: u32,
+    show_mesh: bool,
+    mesh_color_argb: u32,
+    rot_x: f32,
+    rot_y: f32,
+    rot_z: f32,
+    scale: f32,
+    fov_distance: f32,
+    stroke_size: i32,
+) -> bool {
+    ffi_guard(false, || {
+        if pixel_buffer.is_null() {
+            return false;
+        }
+        unsafe {
+            let Some(engine) = engine_from_handle(engine_handle) else {
+                return false;
+            };
+            let edges_copy = if show_mesh {
+                Some(engine.guide_edges.clone())
+            } else {
+                None
+            };
+            let Some(active_layer) = engine.layer_manager.get_active_layer_mut() else {
+                return false;
+            };
+            if !active_layer.is_visible() {
+                return false;
+            }
+
+            // Tüm layer_manager'ı sıfırlamadan doğrudan aktif katmanı arka plan rengine boya
+            active_layer.pixels_mut().fill(bg_argb);
+
+            if show_grid {
+                mesh_loader::draw_ground_grid(
+                    active_layer,
+                    &mut engine.pencil,
+                    grid_half_extent,
+                    grid_spacing,
+                    rot_x,
+                    rot_y,
+                    rot_z,
+                    scale,
+                    fov_distance,
+                    grid_color_argb,
+                    1,
+                );
+            }
+
+            if let Some(edges) = edges_copy {
+                if !edges.is_empty() {
+                    mesh_loader::draw_mesh_guide(
+                        active_layer,
+                        &mut engine.pencil,
+                        &edges,
+                        rot_x,
+                        rot_y,
+                        rot_z,
+                        scale,
+                        fov_distance,
+                        mesh_color_argb,
+                        stroke_size,
+                    );
+                }
+            }
 
             engine
                 .layer_manager

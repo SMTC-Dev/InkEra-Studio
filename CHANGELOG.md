@@ -8,6 +8,16 @@
 
 ---
 
+## 2026-12-03
+
+- **Eklenenler**
+  - **Tam Alan 3D Sahne Görünümü & Kamera Kontrolü (`ThreeDEditorWindow`):** Ortadaki sabit beyaz kanvas kaldırıldı; sol alan tam boyutlu koyu (`#181819`) 3D render görünümüne dönüştürüldü, fare sürükleme/scroll ve sağ paneldeki kamera kaydırıcılarıyla pozlama senkronize edildi ve `A4 Dikey`, `A4 Yatay`, `16:9` oran çerçeveleri eklendi.
+  - **Zemin Perspektif Grid'i ve Seçimi (`drawGroundGrid`):** Rust tarafına zemin grid çizimi eklendi; grid sıklığı ayarlanabilir hale getirildi ve grid verisinin InkEra 3D formatına aktarılıp aktarılmayacağı radio button ile seçilebilir yapıldı.
+  - **InkEra 3D Formatı (`.i3d`):** `~/.config/inkera/3d/` altında sahne, kamera, grid ve keskin kenar ayarlarını `I3D1` ikili başlığı ve JSON üstveri yapısında saklayan hafif format yazımı eklendi.
+  - **Yırtılmasız Önizleme Döngüsü (`renderScenePreview` & `AnimationTimer`):** Önizleme çizimi tek FFI çağrısında birleştirildi ve `AnimationTimer` ile frame başına senkronize edilerek sürükleme sırasında ekran yırtılması ve gereksiz kanvas sıfırlama logları giderildi.
+
+---
+
 ## 2026-12-02
 
 - **Eklenenler**

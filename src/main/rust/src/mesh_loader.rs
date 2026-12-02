@@ -567,3 +567,50 @@ pub fn draw_mesh_guide(
 
     pencil.set_size(prev_size);
 }
+
+/// Zemin düzleminde (y = 0) verilen sıklık ve yarı-genişlikte perspektif ızgarası çizer.
+pub fn draw_ground_grid(
+    layer: &mut Layer,
+    pencil: &mut Pencil,
+    half_extent: f32,
+    spacing: f32,
+    rot_x: f32,
+    rot_y: f32,
+    rot_z: f32,
+    scale: f32,
+    fov_distance: f32,
+    color_argb: u32,
+    stroke_size: i32,
+) {
+    let w = layer.width();
+    let h = layer.height();
+    if w <= 0 || h <= 0 || spacing <= 0.01 || half_extent <= 0.0 {
+        return;
+    }
+
+    let prev_size = pencil.get_size();
+    pencil.set_color(color_argb);
+    pencil.set_size(stroke_size.clamp(1, 8));
+    pencil.set_pressure(1.0);
+
+    let steps = (half_extent / spacing).floor() as i32;
+    for i in -steps..=steps {
+        let coord = (i as f32) * spacing;
+
+        // X eksenine paralel çizgi (z sabit)
+        let ax0 = Vec3::new(-half_extent, 0.0, coord).rotate_xyz_row_order(rot_x, rot_y, rot_z);
+        let ax1 = Vec3::new( half_extent, 0.0, coord).rotate_xyz_row_order(rot_x, rot_y, rot_z);
+        let (x0, y0) = project_to_canvas(ax0, w, h, scale, fov_distance);
+        let (x1, y1) = project_to_canvas(ax1, w, h, scale, fov_distance);
+        pencil.apply_line(layer, x0, y0, x1, y1, 1.0, 1.0);
+
+        // Z eksenine paralel çizgi (x sabit)
+        let az0 = Vec3::new(coord, 0.0, -half_extent).rotate_xyz_row_order(rot_x, rot_y, rot_z);
+        let az1 = Vec3::new(coord, 0.0,  half_extent).rotate_xyz_row_order(rot_x, rot_y, rot_z);
+        let (z0x, z0y) = project_to_canvas(az0, w, h, scale, fov_distance);
+        let (z1x, z1y) = project_to_canvas(az1, w, h, scale, fov_distance);
+        pencil.apply_line(layer, z0x, z0y, z1x, z1y, 1.0, 1.0);
+    }
+
+    pencil.set_size(prev_size);
+}
