@@ -17,6 +17,9 @@ struct InkEraEngine {
     next_layer_serial: i32,
     guide_edges: Vec<(math3d::Vec3, math3d::Vec3)>,
     guide_triangles: Vec<mesh_loader::Triangle>,
+    zbuf: Vec<f32>,
+    silhouette_candidates: Vec<mesh_loader::SilhouetteCandidate>,
+    silhouette_buf: Vec<(math3d::Vec3, math3d::Vec3)>,
 }
 
 impl InkEraEngine {
@@ -33,6 +36,9 @@ impl InkEraEngine {
             next_layer_serial: 2,
             guide_edges: Vec::new(),
             guide_triangles: Vec::new(),
+            zbuf: Vec::new(),
+            silhouette_candidates: Vec::new(),
+            silhouette_buf: Vec::new(),
         }
     }
 
@@ -49,6 +55,8 @@ impl InkEraEngine {
         self.next_layer_serial = 2;
         self.guide_edges.clear();
         self.guide_triangles.clear();
+        self.silhouette_candidates.clear();
+        self.silhouette_buf.clear();
         eprintln!("[InkEra][Rust] Engine canvas sıfırlandı: {}x{}", width, height);
     }
 
@@ -129,6 +137,8 @@ fn rasterize_triangles_zbuffer(
         return;
     }
 
+    let w_f = w as f32;
+    let h_f = h as f32;
     let density = light_density.clamp(0.05, 1.0);
     let lx = 0.45_f32;
     let ly = 0.65_f32;
@@ -157,16 +167,34 @@ fn rasterize_triangles_zbuffer(
         let (bx, by) = math3d::project_to_canvas(rb, w, h, scale, fov_distance);
         let (cx, cy) = math3d::project_to_canvas(rc, w, h, scale, fov_distance);
 
+        // Ekran dışı erken eleme (frustum reject)
+        let max_x_f = ax.max(bx).max(cx);
+        if max_x_f < 0.0 {
+            continue;
+        }
+        let min_x_f = ax.min(bx).min(cx);
+        if min_x_f >= w_f {
+            continue;
+        }
+        let max_y_f = ay.max(by).max(cy);
+        if max_y_f < 0.0 {
+            continue;
+        }
+        let min_y_f = ay.min(by).min(cy);
+        if min_y_f >= h_f {
+            continue;
+        }
+
         let area = (bx - ax) * (cy - ay) - (by - ay) * (cx - ax);
         if area.abs() < 1e-4 {
             continue;
         }
         let inv_area = 1.0 / area;
 
-        let min_x = ax.min(bx).min(cx).floor().max(0.0) as i32;
-        let max_x = ax.max(bx).max(cx).ceil().min((w - 1) as f32) as i32;
-        let min_y = ay.min(by).min(cy).floor().max(0.0) as i32;
-        let max_y = ay.max(by).max(cy).ceil().min((h - 1) as f32) as i32;
+        let min_x = min_x_f.floor().max(0.0) as i32;
+        let max_x = max_x_f.ceil().min(w_f - 1.0) as i32;
+        let min_y = min_y_f.floor().max(0.0) as i32;
+        let max_y = max_y_f.ceil().min(h_f - 1.0) as i32;
 
         if min_x > max_x || min_y > max_y {
             continue;
@@ -184,7 +212,6 @@ fn rasterize_triangles_zbuffer(
             let mut ny = uz * vx - ux * vz;
             let mut nz = ux * vy - uy * vx;
 
-            // Ters sarımlı üçgenlerde normali kameraya çevir
             if nz < 0.0 {
                 nx = -nx;
                 ny = -ny;
@@ -224,7 +251,78 @@ fn rasterize_triangles_zbuffer(
     }
 }
 
-/// Döndürülmüş 3B kenarları Z-Buffer testinden geçirerek çizer (arkada kalan kısımlar gizlenir).
+/// Tek bir döndürülmüş kenarı Z-Buffer testinden geçirerek kesintisiz (0.5px adımlı) çizer.
+#[inline]
+fn draw_single_z_tested_edge(
+    pixels: &mut [u32],
+    zbuf: &[f32],
+    w: i32,
+    h: i32,
+    r0: math3d::Vec3,
+    r1: math3d::Vec3,
+    scale: f32,
+    fov_distance: f32,
+    color_argb: u32,
+    radius: i32,
+) {
+    if fov_distance > 0.0 && (r0.z >= fov_distance - 0.12 || r1.z >= fov_distance - 0.12) {
+        return;
+    }
+
+    let (x0, y0) = math3d::project_to_canvas(r0, w, h, scale, fov_distance);
+    let (x1, y1) = math3d::project_to_canvas(r1, w, h, scale, fov_distance);
+
+    let w_f = w as f32;
+    let h_f = h as f32;
+    if (x0 < 0.0 && x1 < 0.0)
+        || (x0 >= w_f && x1 >= w_f)
+        || (y0 < 0.0 && y1 < 0.0)
+        || (y0 >= h_f && y1 >= h_f)
+    {
+        return;
+    }
+
+    let dx = x1 - x0;
+    let dy = y1 - y0;
+    // 0.5 piksel adımıyla örnekleme: açılı çizgilerde kopukluk/kesiklik oluşmasını önler
+    let steps = (dx.abs().max(dy.abs()) * 2.0).ceil().clamp(1.0, 4000.0) as i32;
+    let inv_steps = 1.0 / (steps as f32);
+    let w_usize = w as usize;
+    let z_bias = 0.028_f32;
+
+    for i in 0..=steps {
+        let t = (i as f32) * inv_steps;
+        let px = (x0 + dx * t).round() as i32;
+        let py = (y0 + dy * t).round() as i32;
+        if px < 0 || px >= w || py < 0 || py >= h {
+            continue;
+        }
+
+        let pz = r0.z + (r1.z - r0.z) * t;
+        let idx = (py as usize) * w_usize + (px as usize);
+        if pz + z_bias >= zbuf[idx] {
+            if radius == 0 {
+                pixels[idx] = color_argb;
+            } else {
+                for oy in -radius..=radius {
+                    let ny = py + oy;
+                    if ny < 0 || ny >= h {
+                        continue;
+                    }
+                    let nrow = (ny as usize) * w_usize;
+                    for ox in -radius..=radius {
+                        let nx = px + ox;
+                        if nx >= 0 && nx < w {
+                            pixels[nrow + (nx as usize)] = color_argb;
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Zaten döndürülmüş 3B kenarları Z-Buffer testinden geçirerek çizer.
 fn draw_z_tested_edges(
     layer: &mut layer::Layer,
     zbuf: &[f32],
@@ -241,56 +339,39 @@ fn draw_z_tested_edges(
     }
 
     let pixels = layer.pixels_mut();
-    let w_usize = w as usize;
     let radius = ((stroke_size - 1) / 2).clamp(0, 3);
-    // Çizginin kendi yüzeyinin z değeriyle çakışmaması (z-fighting) için küçük bir derinlik payı
-    let z_bias = 0.015_f32;
 
     for &(r0, r1) in rotated_edges {
-        if fov_distance > 0.0
-            && (r0.z >= fov_distance - 0.12 || r1.z >= fov_distance - 0.12)
-        {
-            continue;
-        }
+        draw_single_z_tested_edge(pixels, zbuf, w, h, r0, r1, scale, fov_distance, color_argb, radius);
+    }
+}
 
-        let (x0, y0) = math3d::project_to_canvas(r0, w, h, scale, fov_distance);
-        let (x1, y1) = math3d::project_to_canvas(r1, w, h, scale, fov_distance);
+/// Ham (döndürülmemiş) 3B kenarları ekstra Vec ayırmadan anlık döndürüp Z-Buffer testli çizer.
+fn draw_z_tested_unrotated_edges(
+    layer: &mut layer::Layer,
+    zbuf: &[f32],
+    edges: &[(math3d::Vec3, math3d::Vec3)],
+    rot_x: f32,
+    rot_y: f32,
+    rot_z: f32,
+    scale: f32,
+    fov_distance: f32,
+    color_argb: u32,
+    stroke_size: i32,
+) {
+    let w = layer.width();
+    let h = layer.height();
+    if w <= 0 || h <= 0 || edges.is_empty() {
+        return;
+    }
 
-        let dx = x1 - x0;
-        let dy = y1 - y0;
-        let steps = dx.abs().max(dy.abs()).ceil().clamp(1.0, 2000.0) as i32;
-        let inv_steps = 1.0 / (steps as f32);
+    let pixels = layer.pixels_mut();
+    let radius = ((stroke_size - 1) / 2).clamp(0, 3);
 
-        for i in 0..=steps {
-            let t = (i as f32) * inv_steps;
-            let px = (x0 + dx * t).round() as i32;
-            let py = (y0 + dy * t).round() as i32;
-            if px < 0 || px >= w || py < 0 || py >= h {
-                continue;
-            }
-
-            let pz = r0.z + (r1.z - r0.z) * t;
-            let idx = (py as usize) * w_usize + (px as usize);
-            if pz + z_bias >= zbuf[idx] {
-                if radius == 0 {
-                    pixels[idx] = color_argb;
-                } else {
-                    for oy in -radius..=radius {
-                        let ny = py + oy;
-                        if ny < 0 || ny >= h {
-                            continue;
-                        }
-                        let nrow = (ny as usize) * w_usize;
-                        for ox in -radius..=radius {
-                            let nx = px + ox;
-                            if nx >= 0 && nx < w {
-                                pixels[nrow + (nx as usize)] = color_argb;
-                            }
-                        }
-                    }
-                }
-            }
-        }
+    for &(p0, p1) in edges {
+        let r0 = p0.rotate_xyz_row_order(rot_x, rot_y, rot_z);
+        let r1 = p1.rotate_xyz_row_order(rot_x, rot_y, rot_z);
+        draw_single_z_tested_edge(pixels, zbuf, w, h, r0, r1, scale, fov_distance, color_argb, radius);
     }
 }
 
@@ -979,14 +1060,17 @@ pub extern "C" fn loadGuideMesh(
             match mesh_loader::load_mesh_from_file(path_str) {
                 Ok(mut mesh) => {
                     mesh.normalize_to_extent(2.0);
-                    let edges = mesh.extract_feature_edges(crease_angle_deg);
+                    let (edges, candidates) =
+                        mesh.extract_edges_and_silhouette_candidates(crease_angle_deg);
                     eprintln!(
-                        "[InkEra][Rust] Mesh yüklendi: {} (üçgen: {}, kenar: {})",
+                        "[InkEra][Rust] Mesh yüklendi: {} (üçgen: {}, kenar: {}, silüet adayı: {})",
                         path_str,
                         mesh.triangles.len(),
-                        edges.len()
+                        edges.len(),
+                        candidates.len()
                     );
                     engine.guide_edges = edges;
+                    engine.silhouette_candidates = candidates;
                     engine.guide_triangles = mesh.triangles;
                     true
                 }
@@ -1033,15 +1117,20 @@ pub extern "C" fn renderGuideMesh(
             }
 
             engine.layer_manager.push_undo_state();
-            let edges_copy = engine.guide_edges.clone();
-            let Some(active_layer) = engine.layer_manager.get_active_layer_mut() else {
+            let InkEraEngine {
+                layer_manager,
+                pencil,
+                guide_edges,
+                ..
+            } = engine;
+            let Some(active_layer) = layer_manager.get_active_layer_mut() else {
                 return false;
             };
 
             mesh_loader::draw_mesh_guide(
                 active_layer,
-                &mut engine.pencil,
-                &edges_copy,
+                pencil,
+                guide_edges,
                 rot_x,
                 rot_y,
                 rot_z,
@@ -1051,9 +1140,7 @@ pub extern "C" fn renderGuideMesh(
                 stroke_size,
             );
 
-            engine
-                .layer_manager
-                .render(pixel_buffer, buffer_len(width, height));
+            layer_manager.render(pixel_buffer, buffer_len(width, height));
             true
         }
     })
@@ -1146,17 +1233,18 @@ pub extern "C" fn renderScenePreview(
             let Some(engine) = engine_from_handle(engine_handle) else {
                 return false;
             };
-            let edges_copy = if show_mesh {
-                Some(engine.guide_edges.clone())
-            } else {
-                None
-            };
-            let tris_copy = if show_mesh {
-                Some(engine.guide_triangles.clone())
-            } else {
-                None
-            };
-            let Some(active_layer) = engine.layer_manager.get_active_layer_mut() else {
+            let InkEraEngine {
+                layer_manager,
+                pencil,
+                guide_edges,
+                guide_triangles,
+                zbuf,
+                silhouette_candidates,
+                silhouette_buf,
+                ..
+            } = engine;
+
+            let Some(active_layer) = layer_manager.get_active_layer_mut() else {
                 return false;
             };
             if !active_layer.is_visible() {
@@ -1168,7 +1256,7 @@ pub extern "C" fn renderScenePreview(
             if show_grid {
                 mesh_loader::draw_ground_grid(
                     active_layer,
-                    &mut engine.pencil,
+                    pencil,
                     grid_half_extent,
                     grid_spacing,
                     rot_x,
@@ -1183,64 +1271,73 @@ pub extern "C" fn renderScenePreview(
 
             if show_mesh {
                 if show_back_lines {
-                    // Arka çizgiler açık: Z-Buffer olmadan tel kafes + silüet çiz
-                    if let Some(ref tris) = tris_copy {
-                        if !tris.is_empty() {
-                            let silhouette_edges =
-                                mesh_loader::extract_rotated_silhouette_edges(tris, rot_x, rot_y, rot_z);
-                            mesh_loader::draw_rotated_edges(
-                                active_layer,
-                                &mut engine.pencil,
-                                &silhouette_edges,
-                                scale,
-                                fov_distance,
-                                mesh_color_argb,
-                                (stroke_size + 1).clamp(2, 6),
-                            );
-                        }
+                    if !silhouette_candidates.is_empty() {
+                        mesh_loader::fill_rotated_silhouette_edges(
+                            silhouette_candidates,
+                            rot_x,
+                            rot_y,
+                            rot_z,
+                            silhouette_buf,
+                        );
+                        mesh_loader::draw_rotated_edges(
+                            active_layer,
+                            pencil,
+                            silhouette_buf,
+                            scale,
+                            fov_distance,
+                            mesh_color_argb,
+                            (stroke_size + 1).clamp(2, 6),
+                        );
                     }
-                    if let Some(edges) = edges_copy {
-                        if !edges.is_empty() {
-                            mesh_loader::draw_mesh_guide(
-                                active_layer,
-                                &mut engine.pencil,
-                                &edges,
-                                rot_x,
-                                rot_y,
-                                rot_z,
-                                scale,
-                                fov_distance,
-                                mesh_color_argb,
-                                stroke_size,
-                            );
-                        }
+                    if !guide_edges.is_empty() {
+                        mesh_loader::draw_mesh_guide(
+                            active_layer,
+                            pencil,
+                            guide_edges,
+                            rot_x,
+                            rot_y,
+                            rot_z,
+                            scale,
+                            fov_distance,
+                            mesh_color_argb,
+                            stroke_size,
+                        );
                     }
                 } else {
-                    // Arka çizgiler kapalı: Gerçek Z-Buffer derinlik elemesi + opsiyonel Gradyan ışık
-                    let mut zbuf = vec![f32::NEG_INFINITY; buffer_len(width, height)];
+                    let needed = buffer_len(width, height);
+                    if zbuf.len() != needed {
+                        zbuf.resize(needed, f32::NEG_INFINITY);
+                    } else {
+                        zbuf.fill(f32::NEG_INFINITY);
+                    }
 
-                    if let Some(ref tris) = tris_copy {
-                        if !tris.is_empty() {
-                            rasterize_triangles_zbuffer(
-                                active_layer,
-                                &mut zbuf,
-                                tris,
+                    if !guide_triangles.is_empty() {
+                        rasterize_triangles_zbuffer(
+                            active_layer,
+                            zbuf,
+                            guide_triangles,
+                            rot_x,
+                            rot_y,
+                            rot_z,
+                            scale,
+                            fov_distance,
+                            show_light_surface,
+                            light_density,
+                            mesh_color_argb,
+                        );
+
+                        if !silhouette_candidates.is_empty() {
+                            mesh_loader::fill_rotated_silhouette_edges(
+                                silhouette_candidates,
                                 rot_x,
                                 rot_y,
                                 rot_z,
-                                scale,
-                                fov_distance,
-                                show_light_surface,
-                                light_density,
-                                mesh_color_argb,
+                                silhouette_buf,
                             );
-
-                            let silhouette_edges =
-                                mesh_loader::extract_rotated_silhouette_edges(tris, rot_x, rot_y, rot_z);
                             draw_z_tested_edges(
                                 active_layer,
-                                &zbuf,
-                                &silhouette_edges,
+                                zbuf,
+                                silhouette_buf,
                                 scale,
                                 fov_distance,
                                 mesh_color_argb,
@@ -1249,34 +1346,24 @@ pub extern "C" fn renderScenePreview(
                         }
                     }
 
-                    if let Some(edges) = edges_copy {
-                        if !edges.is_empty() {
-                            let rotated_edges: Vec<(math3d::Vec3, math3d::Vec3)> = edges
-                                .into_iter()
-                                .map(|(p0, p1)| {
-                                    (
-                                        p0.rotate_xyz_row_order(rot_x, rot_y, rot_z),
-                                        p1.rotate_xyz_row_order(rot_x, rot_y, rot_z),
-                                    )
-                                })
-                                .collect();
-                            draw_z_tested_edges(
-                                active_layer,
-                                &zbuf,
-                                &rotated_edges,
-                                scale,
-                                fov_distance,
-                                mesh_color_argb,
-                                stroke_size,
-                            );
-                        }
+                    if !guide_edges.is_empty() {
+                        draw_z_tested_unrotated_edges(
+                            active_layer,
+                            zbuf,
+                            guide_edges,
+                            rot_x,
+                            rot_y,
+                            rot_z,
+                            scale,
+                            fov_distance,
+                            mesh_color_argb,
+                            stroke_size,
+                        );
                     }
                 }
             }
 
-            engine
-                .layer_manager
-                .render(pixel_buffer, buffer_len(width, height));
+            layer_manager.render(pixel_buffer, buffer_len(width, height));
             true
         }
     })

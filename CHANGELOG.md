@@ -17,6 +17,11 @@
   - **Yırtılmasız Önizleme Döngüsü (`renderScenePreview` & `AnimationTimer`):** Önizleme çizimi tek FFI çağrısında birleştirildi ve `AnimationTimer` ile frame başına senkronize edilerek sürükleme sırasında ekran yırtılması ve gereksiz kanvas sıfırlama logları giderildi.
   - **Z-Buffer Derinlik Elemesi ve Gradyan Işık Yüzeyi (`src/main/rust/src/lib.rs`):** Arka çizgiler kapalıyken (`!show_back_lines`) piksel bazlı derinlik tamponu (`zbuf`) ile gizli yüzey/iç detay elemesi, ön/dış kenar çizimi ve yalnızca Gradyan modunda yüzey tonlaması eklendi.
 
+- **Düzeltilenler / Optimizasyonlar**
+  - **Ön-Hesaplanmış Silüet Adayları (`mesh_loader.rs` & `lib.rs`):** Her karede yeniden kurulan `HashMap` kaldırıldı; komşu üçgen normalleri model yüklenirken tek seferde `SilhouetteCandidate` listesine çıkarılarak kare başına silüet taraması `O(N)` düz döngüye indirildi.
+  - **Sıfır Kopya (Zero-Copy) ve Kalıcı Tamponlar (`InkEraEngine`):** `renderScenePreview` içindeki üçgen/kenar `clone()` çağrıları kaldırıldı; yeniden kullanılabilir `zbuf` ve `silhouette_buf` tamponları ile kare başına bellek ayırma yükü ortadan kaldırıldı.
+  - **Erken Eleme ve Kesik Çizgi İyileştirmesi:** Ekran dışı üçgen/kenarlar için erken eleme (`frustum reject`) eklendi; `draw_single_z_tested_edge` içinde 0.5px örnekleme ve `z_bias` ayarıyla Z-Buffer kaynaklı çizgi kopmaları azaltıldı.
+
 ---
 
 ## 2026-12-02

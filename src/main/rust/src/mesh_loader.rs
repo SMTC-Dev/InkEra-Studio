@@ -13,6 +13,14 @@ pub struct Triangle {
     pub c: Vec3,
 }
 
+#[derive(Clone, Copy, Debug)]
+pub struct SilhouetteCandidate {
+    pub p0: Vec3,
+    pub p1: Vec3,
+    pub n0: Vec3,
+    pub n1: Option<Vec3>,
+}
+
 impl Triangle {
     pub fn normal(&self) -> Vec3 {
         let ux = self.b.x - self.a.x;
@@ -160,89 +168,133 @@ impl MeshData {
 
         result
     }
+
+    /// Tek HashMap geçişiyle hem keskin kenarları hem de silüet adaylarını çıkarır.
+    pub fn extract_edges_and_silhouette_candidates(
+        &self,
+        crease_angle_deg: f32,
+    ) -> (Vec<(Vec3, Vec3)>, Vec<SilhouetteCandidate>) {
+        if self.triangles.is_empty() {
+            return (Vec::new(), Vec::new());
+        }
+
+        #[derive(Clone, Copy, PartialEq, Eq, Hash)]
+        struct QuantKey(i32, i32, i32);
+
+        fn quantize(v: Vec3) -> QuantKey {
+            QuantKey(
+                (v.x * 10000.0).round() as i32,
+                (v.y * 10000.0).round() as i32,
+                (v.z * 10000.0).round() as i32,
+            )
+        }
+
+        type EdgeKey = (QuantKey, QuantKey);
+        fn make_edge_key(p0: Vec3, p1: Vec3) -> EdgeKey {
+            let k0 = quantize(p0);
+            let k1 = quantize(p1);
+            if (k0.0, k0.1, k0.2) <= (k1.0, k1.1, k1.2) {
+                (k0, k1)
+            } else {
+                (k1, k0)
+            }
+        }
+
+        struct EdgeEntry {
+            p0: Vec3,
+            p1: Vec3,
+            normals: Vec<Vec3>,
+        }
+
+        let mut map: HashMap<EdgeKey, EdgeEntry> = HashMap::with_capacity(self.triangles.len() * 2);
+
+        for tri in &self.triangles {
+            let n = tri.normal();
+            for (ea, eb) in [(tri.a, tri.b), (tri.b, tri.c), (tri.c, tri.a)] {
+                let key = make_edge_key(ea, eb);
+                let entry = map.entry(key).or_insert_with(|| EdgeEntry {
+                    p0: ea,
+                    p1: eb,
+                    normals: Vec::with_capacity(2),
+                });
+                entry.normals.push(n);
+            }
+        }
+
+        let threshold_rad = crease_angle_deg.clamp(0.0, 180.0).to_radians();
+        let cos_threshold = threshold_rad.cos();
+
+        let mut feature_edges = Vec::new();
+        let mut candidates = Vec::new();
+
+        for entry in map.values() {
+            if entry.normals.len() == 1 {
+                feature_edges.push((entry.p0, entry.p1));
+                candidates.push(SilhouetteCandidate {
+                    p0: entry.p0,
+                    p1: entry.p1,
+                    n0: entry.normals[0],
+                    n1: None,
+                });
+            } else if entry.normals.len() >= 2 {
+                let n0 = entry.normals[0];
+                let n1 = entry.normals[1];
+                let dot = (n0.x * n1.x + n0.y * n1.y + n0.z * n1.z).clamp(-1.0, 1.0);
+                if dot < cos_threshold {
+                    feature_edges.push((entry.p0, entry.p1));
+                }
+                // Tamamen düzlemdeş (coplanar) üçgenler asla silüet oluşturmaz
+                if dot < 0.9999 {
+                    candidates.push(SilhouetteCandidate {
+                        p0: entry.p0,
+                        p1: entry.p1,
+                        n0,
+                        n1: Some(n1),
+                    });
+                }
+            }
+        }
+
+        (feature_edges, candidates)
+    }
 }
 
-/// Döndürülmüş üçgenlere göre ön ve arka yüze bakan üçgenler arasındaki
-/// dış silüet kenarlarını (ve açık sınır kenarlarını) eşik açıdan bağımsız çıkarır.
-pub fn extract_rotated_silhouette_edges(
-    triangles: &[Triangle],
+/// Ön-hesaplanmış silüet adaylarını HashMap kurmadan tarar ve döndürülmüş silüet kenarlarını `out` içine doldurur.
+pub fn fill_rotated_silhouette_edges(
+    candidates: &[SilhouetteCandidate],
     rot_x: f32,
     rot_y: f32,
     rot_z: f32,
-) -> Vec<(Vec3, Vec3)> {
-    #[derive(Clone, Copy, PartialEq, Eq, Hash)]
-    struct QuantKey(i32, i32, i32);
-
-    fn quantize(v: Vec3) -> QuantKey {
-        QuantKey(
-            (v.x * 10000.0).round() as i32,
-            (v.y * 10000.0).round() as i32,
-            (v.z * 10000.0).round() as i32,
-        )
+    out: &mut Vec<(Vec3, Vec3)>,
+) {
+    out.clear();
+    if candidates.is_empty() {
+        return;
     }
 
-    type EdgeKey = (QuantKey, QuantKey);
-    fn make_edge_key(p0: Vec3, p1: Vec3) -> EdgeKey {
-        let k0 = quantize(p0);
-        let k1 = quantize(p1);
-        if (k0.0, k0.1, k0.2) <= (k1.0, k1.1, k1.2) {
-            (k0, k1)
-        } else {
-            (k1, k0)
-        }
-    }
+    let (sa, ca) = rot_x.sin_cos();
+    let (sb, cb) = rot_y.sin_cos();
+    let zx = sb;
+    let zy = -sa * cb;
+    let zz = ca * cb;
 
-    struct EdgeFaces {
-        p0: Vec3,
-        p1: Vec3,
-        facing_signs: Vec<i8>,
-    }
-
-    let mut map: HashMap<EdgeKey, EdgeFaces> = HashMap::with_capacity(triangles.len() * 2);
-
-    for tri in triangles {
-        let ra = tri.a.rotate_xyz_row_order(rot_x, rot_y, rot_z);
-        let rb = tri.b.rotate_xyz_row_order(rot_x, rot_y, rot_z);
-        let rc = tri.c.rotate_xyz_row_order(rot_x, rot_y, rot_z);
-
-        let ux = rb.x - ra.x;
-        let uy = rb.y - ra.y;
-        let vx = rc.x - ra.x;
-        let vy = rc.y - ra.y;
-
-        let nz = ux * vy - uy * vx;
-        let sign: i8 = if nz > 1e-6 {
-            1
-        } else if nz < -1e-6 {
-            -1
-        } else {
-            0
+    for c in candidates {
+        let is_silhouette = match c.n1 {
+            None => true,
+            Some(n1) => {
+                let nz0 = c.n0.x * zx + c.n0.y * zy + c.n0.z * zz;
+                let nz1 = n1.x * zx + n1.y * zy + n1.z * zz;
+                (nz0 > 1e-6 && nz1 < -1e-6) || (nz0 < -1e-6 && nz1 > 1e-6)
+            }
         };
 
-        for (ea, eb) in [(ra, rb), (rb, rc), (rc, ra)] {
-            let key = make_edge_key(ea, eb);
-            let entry = map.entry(key).or_insert_with(|| EdgeFaces {
-                p0: ea,
-                p1: eb,
-                facing_signs: Vec::with_capacity(2),
-            });
-            entry.facing_signs.push(sign);
+        if is_silhouette {
+            out.push((
+                c.p0.rotate_xyz_row_order(rot_x, rot_y, rot_z),
+                c.p1.rotate_xyz_row_order(rot_x, rot_y, rot_z),
+            ));
         }
     }
-
-    let mut out = Vec::new();
-    for entry in map.values() {
-        if entry.facing_signs.len() == 1 {
-            out.push((entry.p0, entry.p1));
-        } else if entry.facing_signs.len() >= 2 {
-            let s0 = entry.facing_signs[0];
-            let s1 = entry.facing_signs[1];
-            if s0 != 0 && s1 != 0 && s0 != s1 {
-                out.push((entry.p0, entry.p1));
-            }
-        }
-    }
-    out
 }
 
 pub fn load_mesh_from_file(file_path: &str) -> Result<MeshData, String> {
