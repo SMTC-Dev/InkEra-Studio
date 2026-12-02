@@ -2,10 +2,12 @@ package com.inkera.ui.controllers;
 
 import com.inkera.util.AppLogger;
 
+import javafx.application.Platform;
 import javafx.geometry.Insets;
 import javafx.geometry.Pos;
 import javafx.scene.Scene;
 import javafx.scene.control.Button;
+import javafx.scene.control.ChoiceBox;
 import javafx.scene.control.ComboBox;
 import javafx.scene.control.Label;
 import javafx.scene.control.RadioButton;
@@ -49,10 +51,6 @@ import java.util.UUID;
 
 public class ThreeDEditorWindow {
 
-    private MethodHandle renderScenePreviewMH;
-    private boolean previewDirty = false;
-    private javafx.animation.AnimationTimer previewTimer;
-
     private static final int RENDER_W = 1280;
     private static final int RENDER_H = 800;
 
@@ -66,8 +64,10 @@ public class ThreeDEditorWindow {
     private MethodHandle destroyEngineMH;
     private MethodHandle clearCanvasMH;
     private MethodHandle loadGuideMeshMH;
-    private MethodHandle renderGuideMeshMH;
-    private MethodHandle drawGroundGridMH;
+    private MethodHandle renderScenePreviewMH;
+
+    private boolean previewDirty = false;
+    private javafx.animation.AnimationTimer previewTimer;
 
     private String loadedModelPath = "";
     private float rotX = 0.35f;
@@ -81,7 +81,12 @@ public class ThreeDEditorWindow {
     private boolean showGrid = true;
     private float gridSpacing = 0.5f;
     private float gridHalfExtent = 3.0f;
-    private boolean exportGridToInkEra3D = true;
+
+    // Arka çizgiler ve ışık yüzeyi ayarları (sadece Gradyan aktif)
+    private boolean showBackLines = true;
+    private boolean showLightSurface = false;
+    private final int lightMode = 0; // 0 = Gradyan
+    private float lightDensity = 0.5f;
 
     // Kağıt oranı çerçevesi ("Serbest", "A4 Dikey", "A4 Yatay", "16:9")
     private String aspectRatioMode = "Serbest";
@@ -152,65 +157,31 @@ public class ThreeDEditorWindow {
                 lookup.find("loadGuideMesh").orElseThrow(),
                 FunctionDescriptor.of(ValueLayout.JAVA_BOOLEAN, ValueLayout.ADDRESS, ValueLayout.ADDRESS, ValueLayout.JAVA_FLOAT)
             );
-            renderGuideMeshMH = linker.downcallHandle(
-                lookup.find("renderGuideMesh").orElseThrow(),
-                FunctionDescriptor.of(
-                    ValueLayout.JAVA_BOOLEAN,
-                    ValueLayout.ADDRESS,
-                    ValueLayout.ADDRESS,
-                    ValueLayout.JAVA_INT,
-                    ValueLayout.JAVA_INT,
-                    ValueLayout.JAVA_FLOAT,
-                    ValueLayout.JAVA_FLOAT,
-                    ValueLayout.JAVA_FLOAT,
-                    ValueLayout.JAVA_FLOAT,
-                    ValueLayout.JAVA_FLOAT,
-                    ValueLayout.JAVA_INT,
-                    ValueLayout.JAVA_INT
-                )
-            );
             renderScenePreviewMH = lookup.find("renderScenePreview")
                 .map(sym -> linker.downcallHandle(
                     sym,
                     FunctionDescriptor.of(
                         ValueLayout.JAVA_BOOLEAN,
-                        ValueLayout.ADDRESS, // engineHandle
-                        ValueLayout.ADDRESS, // pixelBuffer
-                        ValueLayout.JAVA_INT,     // width
-                        ValueLayout.JAVA_INT,     // height
-                        ValueLayout.JAVA_INT,     // bgArgb
-                        ValueLayout.JAVA_BOOLEAN, // showGrid
-                        ValueLayout.JAVA_FLOAT,   // gridHalfExtent
-                        ValueLayout.JAVA_FLOAT,   // gridSpacing
-                        ValueLayout.JAVA_INT,     // gridColorArgb
-                        ValueLayout.JAVA_BOOLEAN, // showMesh
-                        ValueLayout.JAVA_INT,     // meshColorArgb
-                        ValueLayout.JAVA_FLOAT,   // rotX
-                        ValueLayout.JAVA_FLOAT,   // rotY
-                        ValueLayout.JAVA_FLOAT,   // rotZ
-                        ValueLayout.JAVA_FLOAT,   // scale
-                        ValueLayout.JAVA_FLOAT,   // fovDistance
-                        ValueLayout.JAVA_INT      // strokeSize
-                    )
-                ))
-                .orElse(null);
-            drawGroundGridMH = lookup.find("drawGroundGrid")
-                .map(sym -> linker.downcallHandle(
-                    sym,
-                    FunctionDescriptor.of(
+                        ValueLayout.ADDRESS,
+                        ValueLayout.ADDRESS,
+                        ValueLayout.JAVA_INT,
+                        ValueLayout.JAVA_INT,
+                        ValueLayout.JAVA_INT,
                         ValueLayout.JAVA_BOOLEAN,
-                        ValueLayout.ADDRESS,
-                        ValueLayout.ADDRESS,
-                        ValueLayout.JAVA_INT,
-                        ValueLayout.JAVA_INT,
-                        ValueLayout.JAVA_FLOAT,
-                        ValueLayout.JAVA_FLOAT,
-                        ValueLayout.JAVA_FLOAT,
-                        ValueLayout.JAVA_FLOAT,
-                        ValueLayout.JAVA_FLOAT,
                         ValueLayout.JAVA_FLOAT,
                         ValueLayout.JAVA_FLOAT,
                         ValueLayout.JAVA_INT,
+                        ValueLayout.JAVA_BOOLEAN,
+                        ValueLayout.JAVA_BOOLEAN,
+                        ValueLayout.JAVA_BOOLEAN,
+                        ValueLayout.JAVA_INT,
+                        ValueLayout.JAVA_FLOAT,
+                        ValueLayout.JAVA_INT,
+                        ValueLayout.JAVA_FLOAT,
+                        ValueLayout.JAVA_FLOAT,
+                        ValueLayout.JAVA_FLOAT,
+                        ValueLayout.JAVA_FLOAT,
+                        ValueLayout.JAVA_FLOAT,
                         ValueLayout.JAVA_INT
                     )
                 ))
@@ -233,7 +204,6 @@ public class ThreeDEditorWindow {
         BorderPane pane = new BorderPane();
         pane.setStyle("-fx-background-color: #181819;");
 
-        // Beyaz kağıt kanvas yerine tüm alanı kaplayan koyu 3D render görünümü
         ImageView renderView = new ImageView(new WritableImage(pixelBuffer));
         renderView.setPreserveRatio(false);
 
@@ -252,7 +222,6 @@ public class ThreeDEditorWindow {
         viewportPane.widthProperty().addListener((o, ov, nv) -> updateAspectOverlay(viewportPane.getWidth(), viewportPane.getHeight()));
         viewportPane.heightProperty().addListener((o, ov, nv) -> updateAspectOverlay(viewportPane.getWidth(), viewportPane.getHeight()));
 
-        // Sol sahne alanında doğrudan kamera pozlama etkileşimi
         viewportPane.setOnMousePressed(e -> {
             lastDragX = e.getX();
             lastDragY = e.getY();
@@ -279,7 +248,6 @@ public class ThreeDEditorWindow {
 
         pane.setCenter(viewportPane);
 
-        // Sağ kamera, grid ve format paneli
         VBox sideContent = new VBox(12);
         sideContent.setPadding(new Insets(16));
         sideContent.setStyle("-fx-background-color: #252526;");
@@ -351,13 +319,65 @@ public class ThreeDEditorWindow {
             }
         });
 
-        RadioButton exportGridRadio = new RadioButton("Grid'i InkEra 3D formatına aktar");
-        exportGridRadio.setSelected(exportGridToInkEra3D);
-        exportGridRadio.setStyle("-fx-text-fill: #ddd; -fx-font-size: 11px;");
-        exportGridRadio.setOnAction(e -> exportGridToInkEra3D = exportGridRadio.isSelected());
+        RadioButton gridToggle = new RadioButton("Grid (Açık / .i3d'ye Aktar)");
+        gridToggle.setSelected(showGrid);
+        gridToggle.setStyle("-fx-text-fill: #ddd; -fx-font-size: 11px;");
+
+        gridSpacingSlider.setDisable(!showGrid);
+        gridToggle.setOnAction(e -> {
+            showGrid = gridToggle.isSelected();
+            gridSpacingSlider.setDisable(!showGrid);
+            redrawPreview();
+        });
 
         gridSpacingSlider.valueProperty().addListener((o, ov, nv) -> {
             gridSpacing = Math.max(0.1f, nv.floatValue());
+            redrawPreview();
+        });
+
+        RadioButton backLinesToggle = new RadioButton("Arka Çizgiler");
+        backLinesToggle.setSelected(showBackLines);
+        backLinesToggle.setStyle("-fx-text-fill: #ddd; -fx-font-size: 11px;");
+
+        RadioButton lightSurfaceToggle = new RadioButton("Işık Yüzeyi");
+        lightSurfaceToggle.setSelected(showLightSurface);
+        lightSurfaceToggle.setStyle("-fx-text-fill: #ddd; -fx-font-size: 11px;");
+        lightSurfaceToggle.setDisable(showBackLines);
+
+        // Sadece Gradyan ışık modu aktif
+        ChoiceBox<String> lightModeBox = new ChoiceBox<>();
+        lightModeBox.getItems().add("Gradyan");
+        lightModeBox.setValue("Gradyan");
+        lightModeBox.setMaxWidth(Double.MAX_VALUE);
+        lightModeBox.setDisable(true);
+
+        Slider lightDensitySlider = makeSlider(0.1, 1.0, lightDensity);
+        lightDensitySlider.setDisable(true);
+
+        backLinesToggle.setOnAction(e -> {
+            showBackLines = backLinesToggle.isSelected();
+            if (showBackLines) {
+                showLightSurface = false;
+                lightSurfaceToggle.setSelected(false);
+                lightSurfaceToggle.setDisable(true);
+                lightModeBox.setDisable(true);
+                lightDensitySlider.setDisable(true);
+            } else {
+                lightSurfaceToggle.setDisable(false);
+            }
+            redrawPreview();
+        });
+
+        lightSurfaceToggle.setOnAction(e -> {
+            if (lightSurfaceToggle.isDisable()) return;
+            showLightSurface = lightSurfaceToggle.isSelected();
+            lightModeBox.setDisable(true);
+            lightDensitySlider.setDisable(!showLightSurface);
+            redrawPreview();
+        });
+
+        lightDensitySlider.valueProperty().addListener((o, ov, nv) -> {
+            lightDensity = Math.max(0.1f, nv.floatValue());
             redrawPreview();
         });
 
@@ -393,7 +413,11 @@ public class ThreeDEditorWindow {
             labeledSlider("Perspektif Mesafesi (0=Ortho)", fovSlider),
             labeledSlider("Keskin Kenar Açısı (°)", creaseSlider),
             labeledSlider("Zemin Grid Sıklığı", gridSpacingSlider),
-            exportGridRadio,
+            gridToggle,
+            backLinesToggle,
+            lightSurfaceToggle,
+            new Label("Işık Modu:"), lightModeBox,
+            labeledSlider("Işık Yoğunluğu", lightDensitySlider),
             spacer,
             saveBtn,
             footerBtns
@@ -516,6 +540,10 @@ public class ThreeDEditorWindow {
                     gridSpacing,
                     0xFF6E737B,
                     !loadedModelPath.isEmpty(),
+                    showBackLines,
+                    showLightSurface,
+                    lightMode,
+                    lightDensity,
                     0xFFF2F4F8,
                     rotX,
                     rotY,
@@ -527,20 +555,14 @@ public class ThreeDEditorWindow {
             } else if (clearCanvasMH != null) {
                 clearCanvasMH.invoke(engineHandle, pixelSegment, RENDER_W, RENDER_H, 0xFF181819);
             }
-            pixelBuffer.updateBuffer(b -> null);
+            if (pixelBuffer != null) {
+                pixelBuffer.updateBuffer(b -> null);
+            }
         } catch (Throwable t) {
             AppLogger.error("3D önizleme çizilemedi.", t);
         }
     }
 
-    /**
-     * Hafif InkEra 3D formatı (.i3d):
-     * [0..4]   : "I3D1" (4 byte magic)
-     * [4..8]   : version (u32 = 1)
-     * [8..12]  : jsonHeaderLength (u32)
-     * [12..+]  : UTF-8 JSON (kamera, poz, grid sıklığı, grid aktarımı, ışık noktası)
-     * [sonrasi]: ikili (binary) grid/sahne parametreleri
-     */
     private void saveInkEra3DScene(String sceneName) {
         try {
             Path dir = Paths.get(System.getProperty("user.home"), ".config", "inkera", "3d");
@@ -568,9 +590,13 @@ public class ThreeDEditorWindow {
                 + "  },\n"
                 + "  \"guide\": {\n"
                 + "    \"creaseAngle\": " + creaseAngle + ",\n"
-                + "    \"exportGrid\": " + exportGridToInkEra3D + ",\n"
-                + "    \"gridSpacing\": " + (exportGridToInkEra3D ? gridSpacing : 0.0f) + ",\n"
-                + "    \"gridHalfExtent\": " + (exportGridToInkEra3D ? gridHalfExtent : 0.0f) + "\n"
+                + "    \"showBackLines\": " + showBackLines + ",\n"
+                + "    \"showLightSurface\": " + showLightSurface + ",\n"
+                + "    \"lightMode\": \"gradient\",\n"
+                + "    \"lightDensity\": " + lightDensity + ",\n"
+                + "    \"exportGrid\": " + showGrid + ",\n"
+                + "    \"gridSpacing\": " + (showGrid ? gridSpacing : 0.0f) + ",\n"
+                + "    \"gridHalfExtent\": " + (showGrid ? gridHalfExtent : 0.0f) + "\n"
                 + "  }\n"
                 + "}\n";
 
@@ -583,9 +609,13 @@ public class ThreeDEditorWindow {
                 dos.writeFloat(rotZ);
                 dos.writeFloat(scale);
                 dos.writeFloat(fovDistance);
-                dos.writeBoolean(exportGridToInkEra3D);
-                dos.writeFloat(exportGridToInkEra3D ? gridSpacing : 0.0f);
-                dos.writeFloat(exportGridToInkEra3D ? gridHalfExtent : 0.0f);
+                dos.writeBoolean(showBackLines);
+                dos.writeBoolean(showLightSurface);
+                dos.writeInt(lightMode);
+                dos.writeFloat(lightDensity);
+                dos.writeBoolean(showGrid);
+                dos.writeFloat(showGrid ? gridSpacing : 0.0f);
+                dos.writeFloat(showGrid ? gridHalfExtent : 0.0f);
             }
             byte[] binBytes = binBaos.toByteArray();
 
@@ -610,6 +640,11 @@ public class ThreeDEditorWindow {
     }
 
     private void dispose() {
+        if (previewTimer != null) {
+            previewTimer.stop();
+            previewTimer = null;
+        }
+
         PixelBuffer<IntBuffer> bufRef = this.pixelBuffer;
         this.pixelBuffer = null;
         this.pixelSegment = null;
@@ -624,7 +659,7 @@ public class ThreeDEditorWindow {
         if (bufRef != null && arena != null) {
             Arena arenaRef = this.arena;
             this.arena = null;
-            javafx.application.Platform.runLater(() -> {
+            Platform.runLater(() -> {
                 try {
                     arenaRef.close();
                 } catch (Throwable ignored) {}

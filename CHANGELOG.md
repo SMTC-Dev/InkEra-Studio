@@ -15,6 +15,7 @@
   - **Zemin Perspektif Grid'i ve Seçimi (`drawGroundGrid`):** Rust tarafına zemin grid çizimi eklendi; grid sıklığı ayarlanabilir hale getirildi ve grid verisinin InkEra 3D formatına aktarılıp aktarılmayacağı radio button ile seçilebilir yapıldı.
   - **InkEra 3D Formatı (`.i3d`):** `~/.config/inkera/3d/` altında sahne, kamera, grid ve keskin kenar ayarlarını `I3D1` ikili başlığı ve JSON üstveri yapısında saklayan hafif format yazımı eklendi.
   - **Yırtılmasız Önizleme Döngüsü (`renderScenePreview` & `AnimationTimer`):** Önizleme çizimi tek FFI çağrısında birleştirildi ve `AnimationTimer` ile frame başına senkronize edilerek sürükleme sırasında ekran yırtılması ve gereksiz kanvas sıfırlama logları giderildi.
+  - **Z-Buffer Derinlik Elemesi ve Gradyan Işık Yüzeyi (`src/main/rust/src/lib.rs`):** Arka çizgiler kapalıyken (`!show_back_lines`) piksel bazlı derinlik tamponu (`zbuf`) ile gizli yüzey/iç detay elemesi, ön/dış kenar çizimi ve yalnızca Gradyan modunda yüzey tonlaması eklendi.
 
 ---
 

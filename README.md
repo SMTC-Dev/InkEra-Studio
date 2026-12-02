@@ -1,4 +1,3 @@
-```markdown
 <div align="center">
   <img src="[https://github.com/user-attachments/assets/647992c4-176e-4161-b413-62dcc7ec6968](https://github.com/user-attachments/assets/647992c4-176e-4161-b413-62dcc7ec6968)" width="250">
 </div>
@@ -29,7 +28,7 @@ Instead of dealing with scattered image files, InkEra provides a **Print Simulat
 We are building features that make InkEra stand out as the ultimate open-source alternative for digital storytelling:
 
 -   **Dual-Canvas Editing (Planned):** Seamlessly draw on double-page spreads simultaneously. No more guessing how your two-page action panel will look when printed. We aim to offer this advanced feature—often locked behind expensive paywalls in proprietary software—completely free and natively.
--   **3D Scene Desk & Lightweight `.i3d` Format (In Progress):** A standalone 3D scene/camera desk with STL/GLB mesh loading, normal-angle feature-edge filtering, adjustable perspective ground grid, paper-aspect overlays, and compact scene storage under `~/.config/inkera/3d`.
+-   **3D Scene Desk & Lightweight `.i3d` Format (In Progress):** A standalone 3D scene/camera desk with STL/GLB mesh loading, normal-angle feature-edge filtering, Z-buffered depth occlusion, gradient surface shading, adjustable perspective ground grid, paper-aspect overlays, and compact scene storage under `~/.config/inkera/3d`.
 -   **Generative AI Integration (Planned):** A built-in AI Lasso tool. Select an area, type a prompt (e.g., "draw a cyberpunk cityscape background"), and let the engine generate it directly on your canvas. A workflow similar to Photoshop's Generative Fill, built right into your open-source manga studio.
 -   **InkEra Web & Brush Marketplace (Planned):** A fully integrated web ecosystem. Share your projects, discover new manga, and most importantly, share custom brushes via QR codes. Scan a QR code from the built-in "Marketplace" to instantly import a brush configuration (inspired by the community-driven aspect of ibisPaint).
 -   **Real-time Collaborative Drawing (Planned):** Connect to a server and draw on the same canvas with two or more artists simultaneously. Perfect for co-authors, inking/storyboarding duos, or just having fun with friends.
@@ -50,13 +49,17 @@ We are building features that make InkEra stand out as the ultimate open-source 
 | :-------------------------------------------------------------------------: | :-----------------------------------------------------------------------: |
 | <img src="[https://github.com/user-attachments/assets/f8d5e346-8545-4e4f-89c7-178a1352ef7f](https://github.com/user-attachments/assets/f8d5e346-8545-4e4f-89c7-178a1352ef7f)" width="500"> | <img src="[https://github.com/user-attachments/assets/b0f80871-6c2f-486b-8407-fa2a6a537c45](https://github.com/user-attachments/assets/b0f80871-6c2f-486b-8407-fa2a6a537c45)" width="500"> |
 
+|                      3D Scene & Camera Desk                      |                                                                |
+| :--------------------------------------------------------------: | :------------------------------------------------------------: |
+| <!-- Paste 3D Scene Desk screenshot here on GitHub -->             |                                                                |
+
 ---
 
 ## Features
 
 ### Currently Implemented (v0.1-alpha)
 -   **Rust Rendering Engine (`src/main/rust`):** Drawing, layer management, undo/redo, and `zlib`-compressed `.inkpage` serialization compiled as a Rust `cdylib` and called from JavaFX via Project Panama (FFM API) over `Arena` memory segments.
--   **3D Scene Desk & Feature-Edge Extractor:** Loads binary/ASCII STL and GLB meshes, filters sharp edges by crease angle (`extract_feature_edges`), renders a perspective ground grid (`drawGroundGrid`) and wireframe guides (`renderScenePreview`), and saves scenes as `.i3d` under `~/.config/inkera/3d`.
+-   **3D Scene Desk & Z-Buffered Guide Renderer:** Loads binary/ASCII STL and GLB meshes, filters sharp edges by crease angle (`extract_feature_edges`), renders a perspective ground grid (`drawGroundGrid`) and Z-buffered wireframe/gradient guides (`renderScenePreview`), and saves scenes as `.i3d` under `~/.config/inkera/3d`.
 -   **Anti-Aliased Brush Engine:** Features a custom accumulator-based stroke pathing with Max-Alpha blending (SrcOver) for smooth, non-destructive brush strokes, Bezier spline smoothing, and Krita-style eraser toggle mechanics.
 -   **Advanced Project Scaffolding:** Automatically creates organized folder hierarchies (`.inkera/`, `Episodes/`) for new series.
 -   **Print Simulation Engine:** A dynamic pagination system that calculates Left/Right page spreads based on the reading direction (Manga RTL or Comic LTR) and offset.
@@ -99,4 +102,3 @@ Please check our CONTRIBUTING.md (coming soon) for detailed guidelines
 ## License
 
 This project is licensed under the GNU General Public License v3.0 (GPL-3.0). See the LICENSE file for more details.
-```

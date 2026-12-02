@@ -16,6 +16,7 @@ struct InkEraEngine {
     pencil: Pencil,
     next_layer_serial: i32,
     guide_edges: Vec<(math3d::Vec3, math3d::Vec3)>,
+    guide_triangles: Vec<mesh_loader::Triangle>,
 }
 
 impl InkEraEngine {
@@ -31,6 +32,7 @@ impl InkEraEngine {
             pencil,
             next_layer_serial: 2,
             guide_edges: Vec::new(),
+            guide_triangles: Vec::new(),
         }
     }
 
@@ -46,6 +48,7 @@ impl InkEraEngine {
         self.layer_manager = LayerManager::new(width, height);
         self.next_layer_serial = 2;
         self.guide_edges.clear();
+        self.guide_triangles.clear();
         eprintln!("[InkEra][Rust] Engine canvas sıfırlandı: {}x{}", width, height);
     }
 
@@ -95,6 +98,200 @@ unsafe fn cstr_to_str<'a>(ptr: *const c_char) -> Option<&'a str> {
 #[inline]
 fn buffer_len(width: i32, height: i32) -> usize {
     (width.max(0) as usize).saturating_mul(height.max(0) as usize)
+}
+
+#[inline]
+fn scale_argb_intensity(argb: u32, factor: f32) -> u32 {
+    let a = (argb >> 24) & 0xFF;
+    let r = (((argb >> 16) & 0xFF) as f32 * factor).clamp(0.0, 255.0) as u32;
+    let g = (((argb >> 8) & 0xFF) as f32 * factor).clamp(0.0, 255.0) as u32;
+    let b = ((argb & 0xFF) as f32 * factor).clamp(0.0, 255.0) as u32;
+    (a << 24) | (r << 16) | (g << 8) | b
+}
+
+/// Üçgenleri Z-Buffer'a rasterize eder. `shade_surface` true ise görünür yüzeyleri gradyanla boyar.
+fn rasterize_triangles_zbuffer(
+    layer: &mut layer::Layer,
+    zbuf: &mut [f32],
+    triangles: &[mesh_loader::Triangle],
+    rot_x: f32,
+    rot_y: f32,
+    rot_z: f32,
+    scale: f32,
+    fov_distance: f32,
+    shade_surface: bool,
+    light_density: f32,
+    base_color_argb: u32,
+) {
+    let w = layer.width();
+    let h = layer.height();
+    if w <= 0 || h <= 0 || triangles.is_empty() {
+        return;
+    }
+
+    let density = light_density.clamp(0.05, 1.0);
+    let lx = 0.45_f32;
+    let ly = 0.65_f32;
+    let lz = 0.61_f32;
+    let llen = (lx * lx + ly * ly + lz * lz).sqrt();
+    let (ldx, ldy, ldz) = (lx / llen, ly / llen, lz / llen);
+
+    let pixels = layer.pixels_mut();
+    let w_usize = w as usize;
+
+    for tri in triangles {
+        let ra = tri.a.rotate_xyz_row_order(rot_x, rot_y, rot_z);
+        let rb = tri.b.rotate_xyz_row_order(rot_x, rot_y, rot_z);
+        let rc = tri.c.rotate_xyz_row_order(rot_x, rot_y, rot_z);
+
+        // Kameranın arkasına düşen üçgenleri atla
+        if fov_distance > 0.0
+            && (ra.z >= fov_distance - 0.12
+                || rb.z >= fov_distance - 0.12
+                || rc.z >= fov_distance - 0.12)
+        {
+            continue;
+        }
+
+        let (ax, ay) = math3d::project_to_canvas(ra, w, h, scale, fov_distance);
+        let (bx, by) = math3d::project_to_canvas(rb, w, h, scale, fov_distance);
+        let (cx, cy) = math3d::project_to_canvas(rc, w, h, scale, fov_distance);
+
+        let area = (bx - ax) * (cy - ay) - (by - ay) * (cx - ax);
+        if area.abs() < 1e-4 {
+            continue;
+        }
+        let inv_area = 1.0 / area;
+
+        let min_x = ax.min(bx).min(cx).floor().max(0.0) as i32;
+        let max_x = ax.max(bx).max(cx).ceil().min((w - 1) as f32) as i32;
+        let min_y = ay.min(by).min(cy).floor().max(0.0) as i32;
+        let max_y = ay.max(by).max(cy).ceil().min((h - 1) as f32) as i32;
+
+        if min_x > max_x || min_y > max_y {
+            continue;
+        }
+
+        let shaded_color = if shade_surface {
+            let ux = rb.x - ra.x;
+            let uy = rb.y - ra.y;
+            let uz = rb.z - ra.z;
+            let vx = rc.x - ra.x;
+            let vy = rc.y - ra.y;
+            let vz = rc.z - ra.z;
+
+            let mut nx = uy * vz - uz * vy;
+            let mut ny = uz * vx - ux * vz;
+            let mut nz = ux * vy - uy * vx;
+
+            // Ters sarımlı üçgenlerde normali kameraya çevir
+            if nz < 0.0 {
+                nx = -nx;
+                ny = -ny;
+                nz = -nz;
+            }
+
+            let nlen = (nx * nx + ny * ny + nz * nz).sqrt().max(1e-6);
+            let ndotl = ((nx / nlen) * ldx + (ny / nlen) * ldy + (nz / nlen) * ldz).max(0.0);
+            let shade = (0.14 + 0.72 * ndotl) * density;
+            scale_argb_intensity(base_color_argb, shade.clamp(0.10, 0.92))
+        } else {
+            0
+        };
+
+        for py in min_y..=max_y {
+            let fy = py as f32 + 0.5;
+            let row_off = (py as usize) * w_usize;
+            for px in min_x..=max_x {
+                let fx = px as f32 + 0.5;
+
+                let w0 = ((bx - fx) * (cy - fy) - (by - fy) * (cx - fx)) * inv_area;
+                let w1 = ((cx - fx) * (ay - fy) - (cy - fy) * (ax - fx)) * inv_area;
+                let w2 = 1.0 - w0 - w1;
+
+                if w0 >= -1e-4 && w1 >= -1e-4 && w2 >= -1e-4 {
+                    let z = w0 * ra.z + w1 * rb.z + w2 * rc.z;
+                    let idx = row_off + (px as usize);
+                    if z > zbuf[idx] {
+                        zbuf[idx] = z;
+                        if shade_surface {
+                            pixels[idx] = shaded_color;
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Döndürülmüş 3B kenarları Z-Buffer testinden geçirerek çizer (arkada kalan kısımlar gizlenir).
+fn draw_z_tested_edges(
+    layer: &mut layer::Layer,
+    zbuf: &[f32],
+    rotated_edges: &[(math3d::Vec3, math3d::Vec3)],
+    scale: f32,
+    fov_distance: f32,
+    color_argb: u32,
+    stroke_size: i32,
+) {
+    let w = layer.width();
+    let h = layer.height();
+    if w <= 0 || h <= 0 || rotated_edges.is_empty() {
+        return;
+    }
+
+    let pixels = layer.pixels_mut();
+    let w_usize = w as usize;
+    let radius = ((stroke_size - 1) / 2).clamp(0, 3);
+    // Çizginin kendi yüzeyinin z değeriyle çakışmaması (z-fighting) için küçük bir derinlik payı
+    let z_bias = 0.015_f32;
+
+    for &(r0, r1) in rotated_edges {
+        if fov_distance > 0.0
+            && (r0.z >= fov_distance - 0.12 || r1.z >= fov_distance - 0.12)
+        {
+            continue;
+        }
+
+        let (x0, y0) = math3d::project_to_canvas(r0, w, h, scale, fov_distance);
+        let (x1, y1) = math3d::project_to_canvas(r1, w, h, scale, fov_distance);
+
+        let dx = x1 - x0;
+        let dy = y1 - y0;
+        let steps = dx.abs().max(dy.abs()).ceil().clamp(1.0, 2000.0) as i32;
+        let inv_steps = 1.0 / (steps as f32);
+
+        for i in 0..=steps {
+            let t = (i as f32) * inv_steps;
+            let px = (x0 + dx * t).round() as i32;
+            let py = (y0 + dy * t).round() as i32;
+            if px < 0 || px >= w || py < 0 || py >= h {
+                continue;
+            }
+
+            let pz = r0.z + (r1.z - r0.z) * t;
+            let idx = (py as usize) * w_usize + (px as usize);
+            if pz + z_bias >= zbuf[idx] {
+                if radius == 0 {
+                    pixels[idx] = color_argb;
+                } else {
+                    for oy in -radius..=radius {
+                        let ny = py + oy;
+                        if ny < 0 || ny >= h {
+                            continue;
+                        }
+                        let nrow = (ny as usize) * w_usize;
+                        for ox in -radius..=radius {
+                            let nx = px + ox;
+                            if nx >= 0 && nx < w {
+                                pixels[nrow + (nx as usize)] = color_argb;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
 }
 
 #[no_mangle]
@@ -790,6 +987,7 @@ pub extern "C" fn loadGuideMesh(
                         edges.len()
                     );
                     engine.guide_edges = edges;
+                    engine.guide_triangles = mesh.triangles;
                     true
                 }
                 Err(err) => {
@@ -928,6 +1126,10 @@ pub extern "C" fn renderScenePreview(
     grid_spacing: f32,
     grid_color_argb: u32,
     show_mesh: bool,
+    show_back_lines: bool,
+    show_light_surface: bool,
+    _light_mode: i32,
+    light_density: f32,
     mesh_color_argb: u32,
     rot_x: f32,
     rot_y: f32,
@@ -949,6 +1151,11 @@ pub extern "C" fn renderScenePreview(
             } else {
                 None
             };
+            let tris_copy = if show_mesh {
+                Some(engine.guide_triangles.clone())
+            } else {
+                None
+            };
             let Some(active_layer) = engine.layer_manager.get_active_layer_mut() else {
                 return false;
             };
@@ -956,7 +1163,6 @@ pub extern "C" fn renderScenePreview(
                 return false;
             }
 
-            // Tüm layer_manager'ı sıfırlamadan doğrudan aktif katmanı arka plan rengine boya
             active_layer.pixels_mut().fill(bg_argb);
 
             if show_grid {
@@ -975,20 +1181,96 @@ pub extern "C" fn renderScenePreview(
                 );
             }
 
-            if let Some(edges) = edges_copy {
-                if !edges.is_empty() {
-                    mesh_loader::draw_mesh_guide(
-                        active_layer,
-                        &mut engine.pencil,
-                        &edges,
-                        rot_x,
-                        rot_y,
-                        rot_z,
-                        scale,
-                        fov_distance,
-                        mesh_color_argb,
-                        stroke_size,
-                    );
+            if show_mesh {
+                if show_back_lines {
+                    // Arka çizgiler açık: Z-Buffer olmadan tel kafes + silüet çiz
+                    if let Some(ref tris) = tris_copy {
+                        if !tris.is_empty() {
+                            let silhouette_edges =
+                                mesh_loader::extract_rotated_silhouette_edges(tris, rot_x, rot_y, rot_z);
+                            mesh_loader::draw_rotated_edges(
+                                active_layer,
+                                &mut engine.pencil,
+                                &silhouette_edges,
+                                scale,
+                                fov_distance,
+                                mesh_color_argb,
+                                (stroke_size + 1).clamp(2, 6),
+                            );
+                        }
+                    }
+                    if let Some(edges) = edges_copy {
+                        if !edges.is_empty() {
+                            mesh_loader::draw_mesh_guide(
+                                active_layer,
+                                &mut engine.pencil,
+                                &edges,
+                                rot_x,
+                                rot_y,
+                                rot_z,
+                                scale,
+                                fov_distance,
+                                mesh_color_argb,
+                                stroke_size,
+                            );
+                        }
+                    }
+                } else {
+                    // Arka çizgiler kapalı: Gerçek Z-Buffer derinlik elemesi + opsiyonel Gradyan ışık
+                    let mut zbuf = vec![f32::NEG_INFINITY; buffer_len(width, height)];
+
+                    if let Some(ref tris) = tris_copy {
+                        if !tris.is_empty() {
+                            rasterize_triangles_zbuffer(
+                                active_layer,
+                                &mut zbuf,
+                                tris,
+                                rot_x,
+                                rot_y,
+                                rot_z,
+                                scale,
+                                fov_distance,
+                                show_light_surface,
+                                light_density,
+                                mesh_color_argb,
+                            );
+
+                            let silhouette_edges =
+                                mesh_loader::extract_rotated_silhouette_edges(tris, rot_x, rot_y, rot_z);
+                            draw_z_tested_edges(
+                                active_layer,
+                                &zbuf,
+                                &silhouette_edges,
+                                scale,
+                                fov_distance,
+                                mesh_color_argb,
+                                (stroke_size + 1).clamp(2, 6),
+                            );
+                        }
+                    }
+
+                    if let Some(edges) = edges_copy {
+                        if !edges.is_empty() {
+                            let rotated_edges: Vec<(math3d::Vec3, math3d::Vec3)> = edges
+                                .into_iter()
+                                .map(|(p0, p1)| {
+                                    (
+                                        p0.rotate_xyz_row_order(rot_x, rot_y, rot_z),
+                                        p1.rotate_xyz_row_order(rot_x, rot_y, rot_z),
+                                    )
+                                })
+                                .collect();
+                            draw_z_tested_edges(
+                                active_layer,
+                                &zbuf,
+                                &rotated_edges,
+                                scale,
+                                fov_distance,
+                                mesh_color_argb,
+                                stroke_size,
+                            );
+                        }
+                    }
                 }
             }
 

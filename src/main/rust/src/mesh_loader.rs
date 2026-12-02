@@ -147,13 +147,11 @@ impl MeshData {
         let mut result = Vec::new();
         for entry in map.values() {
             if entry.normals.len() == 1 {
-                // Açık / sınır kenarı
                 result.push((entry.p0, entry.p1));
             } else if entry.normals.len() >= 2 {
                 let n0 = entry.normals[0];
                 let n1 = entry.normals[1];
                 let dot = (n0.x * n1.x + n0.y * n1.y + n0.z * n1.z).clamp(-1.0, 1.0);
-                // dot < cos(threshold) => açı threshold'dan büyük (keskin köşe)
                 if dot < cos_threshold {
                     result.push((entry.p0, entry.p1));
                 }
@@ -162,6 +160,89 @@ impl MeshData {
 
         result
     }
+}
+
+/// Döndürülmüş üçgenlere göre ön ve arka yüze bakan üçgenler arasındaki
+/// dış silüet kenarlarını (ve açık sınır kenarlarını) eşik açıdan bağımsız çıkarır.
+pub fn extract_rotated_silhouette_edges(
+    triangles: &[Triangle],
+    rot_x: f32,
+    rot_y: f32,
+    rot_z: f32,
+) -> Vec<(Vec3, Vec3)> {
+    #[derive(Clone, Copy, PartialEq, Eq, Hash)]
+    struct QuantKey(i32, i32, i32);
+
+    fn quantize(v: Vec3) -> QuantKey {
+        QuantKey(
+            (v.x * 10000.0).round() as i32,
+            (v.y * 10000.0).round() as i32,
+            (v.z * 10000.0).round() as i32,
+        )
+    }
+
+    type EdgeKey = (QuantKey, QuantKey);
+    fn make_edge_key(p0: Vec3, p1: Vec3) -> EdgeKey {
+        let k0 = quantize(p0);
+        let k1 = quantize(p1);
+        if (k0.0, k0.1, k0.2) <= (k1.0, k1.1, k1.2) {
+            (k0, k1)
+        } else {
+            (k1, k0)
+        }
+    }
+
+    struct EdgeFaces {
+        p0: Vec3,
+        p1: Vec3,
+        facing_signs: Vec<i8>,
+    }
+
+    let mut map: HashMap<EdgeKey, EdgeFaces> = HashMap::with_capacity(triangles.len() * 2);
+
+    for tri in triangles {
+        let ra = tri.a.rotate_xyz_row_order(rot_x, rot_y, rot_z);
+        let rb = tri.b.rotate_xyz_row_order(rot_x, rot_y, rot_z);
+        let rc = tri.c.rotate_xyz_row_order(rot_x, rot_y, rot_z);
+
+        let ux = rb.x - ra.x;
+        let uy = rb.y - ra.y;
+        let vx = rc.x - ra.x;
+        let vy = rc.y - ra.y;
+
+        let nz = ux * vy - uy * vx;
+        let sign: i8 = if nz > 1e-6 {
+            1
+        } else if nz < -1e-6 {
+            -1
+        } else {
+            0
+        };
+
+        for (ea, eb) in [(ra, rb), (rb, rc), (rc, ra)] {
+            let key = make_edge_key(ea, eb);
+            let entry = map.entry(key).or_insert_with(|| EdgeFaces {
+                p0: ea,
+                p1: eb,
+                facing_signs: Vec::with_capacity(2),
+            });
+            entry.facing_signs.push(sign);
+        }
+    }
+
+    let mut out = Vec::new();
+    for entry in map.values() {
+        if entry.facing_signs.len() == 1 {
+            out.push((entry.p0, entry.p1));
+        } else if entry.facing_signs.len() >= 2 {
+            let s0 = entry.facing_signs[0];
+            let s1 = entry.facing_signs[1];
+            if s0 != 0 && s1 != 0 && s0 != s1 {
+                out.push((entry.p0, entry.p1));
+            }
+        }
+    }
+    out
 }
 
 pub fn load_mesh_from_file(file_path: &str) -> Result<MeshData, String> {
@@ -191,7 +272,6 @@ pub fn load_mesh_from_file(file_path: &str) -> Result<MeshData, String> {
 }
 
 fn parse_stl(bytes: &[u8]) -> Result<MeshData, String> {
-    // Binary STL: en az 84 byte + 50 * tri_count
     if bytes.len() >= 84 {
         let tri_count = u32::from_le_bytes([bytes[80], bytes[81], bytes[82], bytes[83]]) as usize;
         let expected_len = 84usize.saturating_add(tri_count.saturating_mul(50));
@@ -199,7 +279,6 @@ fn parse_stl(bytes: &[u8]) -> Result<MeshData, String> {
             let mut triangles = Vec::with_capacity(tri_count);
             let mut offset = 84usize;
             for _ in 0..tri_count {
-                // İlk 12 byte normal, sonraki 36 byte 3 vertex (her biri 3x f32), son 2 byte attribute
                 let read_v3 = |off: usize| -> Vec3 {
                     let x = f32::from_le_bytes([bytes[off], bytes[off + 1], bytes[off + 2], bytes[off + 3]]);
                     let y = f32::from_le_bytes([bytes[off + 4], bytes[off + 5], bytes[off + 6], bytes[off + 7]]);
@@ -216,7 +295,6 @@ fn parse_stl(bytes: &[u8]) -> Result<MeshData, String> {
         }
     }
 
-    // ASCII STL fallback
     let text = String::from_utf8_lossy(bytes);
     let mut verts: Vec<Vec3> = Vec::new();
     let mut triangles = Vec::new();
@@ -277,13 +355,11 @@ fn parse_glb(bytes: &[u8]) -> Result<MeshData, String> {
 
         match chunk_type {
             0x4E4F_534A => {
-                // JSON
                 let raw = std::str::from_utf8(chunk_data)
                     .map_err(|e| format!("GLB JSON UTF-8 hatası: {}", e))?;
                 json_str = Some(raw.trim_end_matches('\0').trim().to_string());
             }
             0x004E_4942 => {
-                // BIN
                 bin_slice = Some(chunk_data);
             }
             _ => {}
@@ -293,15 +369,13 @@ fn parse_glb(bytes: &[u8]) -> Result<MeshData, String> {
     let json = json_str.ok_or_else(|| "GLB içinde JSON chunk bulunamadı.".to_string())?;
     let bin = bin_slice.ok_or_else(|| "GLB içinde BIN chunk bulunamadı.".to_string())?;
 
-    // Hafif JSON alan çıkarıcı (harici JSON crate gerektirmeden `POSITION` ve `indices` accessor'larını okur)
     extract_glb_triangles(&json, bin)
 }
 
 fn extract_glb_triangles(json: &str, bin: &[u8]) -> Result<MeshData, String> {
-    // BufferView'leri parse et: [{"buffer":..., "byteOffset":..., "byteLength":...}, ...]
     struct BufferView {
         offset: usize,
-        length: usize,
+        _length: usize,
     }
     struct Accessor {
         buffer_view: usize,
@@ -318,7 +392,7 @@ fn extract_glb_triangles(json: &str, bin: &[u8]) -> Result<MeshData, String> {
                 for obj in split_top_level_objects(&arr_slice[1..arr_end]) {
                     let off = find_usize_field(&obj, "byteOffset").unwrap_or(0);
                     let len = find_usize_field(&obj, "byteLength").unwrap_or(0);
-                    buffer_views.push(BufferView { offset: off, length: len });
+                    buffer_views.push(BufferView { offset: off, _length: len });
                 }
             }
         }
@@ -345,7 +419,6 @@ fn extract_glb_triangles(json: &str, bin: &[u8]) -> Result<MeshData, String> {
         }
     }
 
-    // Primitive'lerdeki POSITION ve indices accessor indekslerini topla
     let mut primitives: Vec<(usize, Option<usize>)> = Vec::new();
     let mut search_from = 0usize;
     while let Some(pos_idx) = json[search_from..].find("\"POSITION\"") {
@@ -353,7 +426,6 @@ fn extract_glb_triangles(json: &str, bin: &[u8]) -> Result<MeshData, String> {
         if let Some(colon) = json[abs_pos..].find(':') {
             let after_colon = &json[abs_pos + colon + 1..];
             if let Some(pos_acc) = parse_leading_usize(after_colon) {
-                // Aynı primitive bloğu içinde "indices" ara (yakın kapsamdaki `}`)
                 let block_end = json[abs_pos..].find('}').map(|d| abs_pos + d).unwrap_or(json.len());
                 let block_str = &json[abs_pos..block_end];
                 let idx_acc = block_str.find("\"indices\"").and_then(|i_pos| {
@@ -392,9 +464,9 @@ fn extract_glb_triangles(json: &str, bin: &[u8]) -> Result<MeshData, String> {
                 if let Some(idx_bv) = buffer_views.get(idx_acc.buffer_view) {
                     let i_start = idx_bv.offset.saturating_add(idx_acc.byte_offset);
                     let stride = match idx_acc.component_type {
-                        5121 => 1usize, // UNSIGNED_BYTE
-                        5123 => 2usize, // UNSIGNED_SHORT
-                        5125 => 4usize, // UNSIGNED_INT
+                        5121 => 1usize,
+                        5123 => 2usize,
+                        5125 => 4usize,
                         _ => 0usize,
                     };
                     if stride > 0 && i_start.saturating_add(idx_acc.count.saturating_mul(stride)) <= bin.len() {
@@ -424,7 +496,6 @@ fn extract_glb_triangles(json: &str, bin: &[u8]) -> Result<MeshData, String> {
             }
         }
 
-        // Index yoksa doğrudan ardışık üçgenler
         for tri_chunk in positions.chunks_exact(3) {
             triangles.push(Triangle {
                 a: tri_chunk[0],
@@ -568,6 +639,36 @@ pub fn draw_mesh_guide(
     pencil.set_size(prev_size);
 }
 
+/// Döndürülmüş uzayda hazır olan dış silüet kenarlarını doğrudan izdüşürüp çizer.
+pub fn draw_rotated_edges(
+    layer: &mut Layer,
+    pencil: &mut Pencil,
+    rotated_edges: &[(Vec3, Vec3)],
+    scale: f32,
+    fov_distance: f32,
+    color_argb: u32,
+    stroke_size: i32,
+) {
+    let w = layer.width();
+    let h = layer.height();
+    if w <= 0 || h <= 0 || rotated_edges.is_empty() {
+        return;
+    }
+
+    let prev_size = pencil.get_size();
+    pencil.set_color(color_argb);
+    pencil.set_size(stroke_size.clamp(1, 20));
+    pencil.set_pressure(1.0);
+
+    for &(r0, r1) in rotated_edges {
+        let (x0, y0) = project_to_canvas(r0, w, h, scale, fov_distance);
+        let (x1, y1) = project_to_canvas(r1, w, h, scale, fov_distance);
+        pencil.apply_line(layer, x0, y0, x1, y1, 1.0, 1.0);
+    }
+
+    pencil.set_size(prev_size);
+}
+
 /// Zemin düzleminde (y = 0) verilen sıklık ve yarı-genişlikte perspektif ızgarası çizer.
 pub fn draw_ground_grid(
     layer: &mut Layer,
@@ -597,16 +698,14 @@ pub fn draw_ground_grid(
     for i in -steps..=steps {
         let coord = (i as f32) * spacing;
 
-        // X eksenine paralel çizgi (z sabit)
         let ax0 = Vec3::new(-half_extent, 0.0, coord).rotate_xyz_row_order(rot_x, rot_y, rot_z);
-        let ax1 = Vec3::new( half_extent, 0.0, coord).rotate_xyz_row_order(rot_x, rot_y, rot_z);
+        let ax1 = Vec3::new(half_extent, 0.0, coord).rotate_xyz_row_order(rot_x, rot_y, rot_z);
         let (x0, y0) = project_to_canvas(ax0, w, h, scale, fov_distance);
         let (x1, y1) = project_to_canvas(ax1, w, h, scale, fov_distance);
         pencil.apply_line(layer, x0, y0, x1, y1, 1.0, 1.0);
 
-        // Z eksenine paralel çizgi (x sabit)
         let az0 = Vec3::new(coord, 0.0, -half_extent).rotate_xyz_row_order(rot_x, rot_y, rot_z);
-        let az1 = Vec3::new(coord, 0.0,  half_extent).rotate_xyz_row_order(rot_x, rot_y, rot_z);
+        let az1 = Vec3::new(coord, 0.0, half_extent).rotate_xyz_row_order(rot_x, rot_y, rot_z);
         let (z0x, z0y) = project_to_canvas(az0, w, h, scale, fov_distance);
         let (z1x, z1y) = project_to_canvas(az1, w, h, scale, fov_distance);
         pencil.apply_line(layer, z0x, z0y, z1x, z1y, 1.0, 1.0);
