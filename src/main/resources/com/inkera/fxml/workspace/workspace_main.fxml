@@ -38,6 +38,7 @@
                 </VBox>
                 <VBox alignment="CENTER" spacing="20" VBox.vgrow="ALWAYS">
                     <Button fx:id="layersQuickBtn" text="📚" style="-fx-background-color: transparent; -fx-text-fill: #aaa; -fx-cursor: hand; -fx-min-width: 32; -fx-min-height: 32;" />
+                    <Button fx:id="cubeGuideBtn" text="▣" style="-fx-background-color: transparent; -fx-text-fill: #fdb547; -fx-cursor: hand; -fx-min-width: 32; -fx-min-height: 32; -fx-font-size: 14px;" />
                     <Button text="⚙" style="-fx-background-color: transparent; -fx-text-fill: #aaa; -fx-cursor: hand; -fx-min-width: 32; -fx-min-height: 32;" />
                 </VBox>
             </VBox>

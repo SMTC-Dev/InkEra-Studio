@@ -1,0 +1,11 @@
+[package]
+name = "inkera_engine"
+version = "0.1.0"
+edition = "2021"
+
+[lib]
+name = "inkera_engine"
+crate-type = ["cdylib"]
+
+[dependencies]
+flate2 = "1.0"

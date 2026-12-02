@@ -42,6 +42,7 @@
 
             <VBox fx:id="menuButtons" spacing="5" style="-fx-padding: 20 0;">
                 <Button fx:id="homeButton" text="%menu.home" maxWidth="Infinity" styleClass="menu-button" onAction="#showDashboard"/>
+                <Button fx:id="threeDButton" text="🎲  3D" maxWidth="Infinity" styleClass="menu-button" onAction="#showThreeDGallery"/>
                 <Button fx:id="galleryButton" text="%menu.gallery" maxWidth="Infinity" styleClass="menu-button" onAction="#showGallery"/>
                 <Button fx:id="mangaButton" text="%menu.manga" maxWidth="Infinity" styleClass="menu-button" onAction="#showMangaGallery"/>
                 <Button fx:id="marketButton" text="%menu.market" maxWidth="Infinity" styleClass="menu-button"/>

@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="UTF-8"?>
+
+<?import javafx.scene.control.Label?>
+<?import javafx.scene.control.ScrollPane?>
+<?import javafx.scene.layout.FlowPane?>
+<?import javafx.scene.layout.StackPane?>
+<?import javafx.scene.layout.VBox?>
+
+<VBox spacing="20" style="-fx-padding: 40; -fx-background-color: #252526;"
+      xmlns="http://javafx.com/javafx/21" xmlns:fx="http://javafx.com/fxml/1"
+      fx:controller="com.inkera.ui.controllers.ThreeDGalleryController">
+
+    <Label text="3D Sahneler &amp; Modeller" style="-fx-text-fill: white; -fx-font-size: 28px; -fx-font-weight: bold;"/>
+
+    <ScrollPane fitToWidth="true" style="-fx-background: transparent; -fx-background-color: transparent;" vbarPolicy="AS_NEEDED" hbarPolicy="NEVER">
+        <content>
+            <FlowPane fx:id="scenesFlowPane" hgap="40" vgap="40" style="-fx-background-color: transparent; -fx-padding: 10 10 20 10;">
+
+                <!-- YENİ 3D SAHNE KARTI (+) -->
+                <VBox fx:id="newSceneCard" styleClass="manga-card" spacing="12" alignment="TOP_CENTER">
+                    <StackPane prefWidth="230" prefHeight="230" minWidth="230" minHeight="230" maxWidth="230" maxHeight="230" styleClass="manga-card-cover, new-project-cover" style="-fx-min-height: 230px; -fx-max-height: 230px;">
+                        <Label text="+" style="-fx-text-fill: #555; -fx-font-size: 48px; -fx-font-weight: bold;"/>
+                    </StackPane>
+                    <Label text="Yeni 3D Sahne" styleClass="manga-title" maxWidth="220" alignment="CENTER"/>
+                </VBox>
+
+            </FlowPane>
+        </content>
+    </ScrollPane>
+</VBox>

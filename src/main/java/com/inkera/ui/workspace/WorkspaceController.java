@@ -86,6 +86,7 @@ public class WorkspaceController implements Initializable {
     @FXML private Button leftMenuBtn;
     @FXML private Button rightMenuBtn;
     @FXML private Button layersQuickBtn;
+    @FXML private Button cubeGuideBtn;
 
     @FXML private Button pencilToolBtn;
     @FXML private Button eraserToolBtn;
@@ -174,6 +175,7 @@ public class WorkspaceController implements Initializable {
     private MethodHandle addNewLayerMH, setActiveLayerMH, setLayerVisibilityMH, setLayerOpacityMH, setLayerNameMH;
     private MethodHandle deleteLayerMH, moveLayerMH, savePageMH, loadPageMH, getPageSizeMH;
     private MethodHandle getLayerCountMH, getActiveLayerIndexMH, getLayerVisibilityMH, getLayerOpacityMH, copyLayerNameMH;
+    private MethodHandle drawWireframeCubeGuideMH;
 
     private Path currentPagePath;
 
@@ -253,6 +255,7 @@ public class WorkspaceController implements Initializable {
         if (bucketToolBtn != null) bucketToolBtn.setOnAction(e -> selectTool(ActiveTool.BUCKET));
         if (undoBtn != null) undoBtn.setOnAction(e -> performUndo());
         if (redoBtn != null) redoBtn.setOnAction(e -> performRedo());
+        if (cubeGuideBtn != null) cubeGuideBtn.setOnAction(e -> drawTestCubeGuide());
 
         if (brushSizeSlider != null) {
             brushSizeSlider.valueProperty().addListener((obs, oldVal, newVal) -> {
@@ -281,6 +284,43 @@ public class WorkspaceController implements Initializable {
         if (exportPngBtn != null) exportPngBtn.setOnAction(e -> exportCurrentCanvasAsPng());
 
         selectTool(ActiveTool.PENCIL);
+    }
+
+    private void drawTestCubeGuide() {
+        if (drawWireframeCubeGuideMH == null || engineHandle == null || pixelSegment == null) {
+            return;
+        }
+        try {
+            float halfSize = 1.0f;
+            float rotX = 0.4f;
+            float rotY = 0.7f;
+            float rotZ = 0.2f;
+            float scale = Math.min(canvasWidth, canvasHeight) * 0.18f;
+            float fovDistance = 5.0f;
+            int colorArgb = 0xFFFF8800; // #FF8800 rehber rengi
+            int strokeSize = Math.max(2, currentBrushSize / 2);
+
+            boolean drawn = (boolean) drawWireframeCubeGuideMH.invokeExact(
+                engineHandle,
+                pixelSegment,
+                canvasWidth,
+                canvasHeight,
+                halfSize,
+                rotX,
+                rotY,
+                rotZ,
+                scale,
+                fovDistance,
+                colorArgb,
+                strokeSize
+            );
+            if (drawn) {
+                needsRender = true;
+                markDirty(true);
+            }
+        } catch (Throwable t) {
+            AppLogger.error("3D küp rehberi çizilemedi.", t);
+        }
     }
 
     private void selectTool(ActiveTool tool) {
@@ -638,8 +678,8 @@ public class WorkspaceController implements Initializable {
     }
 
     /* ============================================================
-     * KEYBOARD SHORTCUTS & KRITA-STYLE MODES (B, E, Space Pan, Zoom)
-     * ============================================================ */
+- KEYBOARD SHORTCUTS & KRITA-STYLE MODES (B, E, Space Pan, Zoom)
+- ============================================================ */
 
     private void setupKeyboardShortcuts() {
         Platform.runLater(() -> {
@@ -718,8 +758,8 @@ public class WorkspaceController implements Initializable {
     }
 
     /* ============================================================
-     * ZOOM / PAN & CANVAS GRAB (SPACE + MOUSE)
-     * ============================================================ */
+- ZOOM / PAN & CANVAS GRAB (SPACE + MOUSE)
+- ============================================================ */
 
     private void updateMatrix() {
         affineTransform.setToIdentity();
@@ -777,8 +817,8 @@ public class WorkspaceController implements Initializable {
     private float pr0, pr1, pr2;
 
     /* ============================================================
-     * DRAWING (Hız/Dinamik Hesaplama Entegre & Bezier Smoothing)
-     * ============================================================ */
+- DRAWING (Hız/Dinamik Hesaplama Entegre & Bezier Smoothing)
+- ============================================================ */
 
     private void setupDrawingEngine() {
         canvasImageView.setOnMousePressed(event -> {
@@ -861,9 +901,9 @@ public class WorkspaceController implements Initializable {
     ) {
         // Eğrinin tahmini uzunluğunu bul
         double dist = Math.hypot(x1 - x0, y1 - y0) + Math.hypot(cx - x0, cy - y0) + Math.hypot(x1 - cx, y1 - cy);
-        
+
         // Her 3 pikselde 1 eğri adımı oluştur (JNI'yi boğmadan maksimum pürüzsüzlük)
-        int steps = (int) Math.max(3, dist / 3.0); 
+        int steps = (int) Math.max(3, dist / 3.0);
 
         double prevStepX = x0;
         double prevStepY = y0;
@@ -872,7 +912,7 @@ public class WorkspaceController implements Initializable {
         for (int i = 1; i <= steps; i++) {
             float t = (float) i / steps;
             float invT = 1.0f - t;
-            
+
             // Quadratic Bezier formülü
             double qx = invT * invT * x0 + 2 * invT * t * cx + t * t * x1;
             double qy = invT * invT * y0 + 2 * invT * t * cy + t * t * y1;
@@ -997,7 +1037,7 @@ public class WorkspaceController implements Initializable {
 
     private void loadCEngine() {
         try {
-            String libraryPath = System.getProperty("user.dir") + "/src/main/cpp/build/libinkera_engine.so";
+            String libraryPath = System.getProperty("user.dir") + "/src/main/rust/target/release/libinkera_engine.so";
             System.load(libraryPath);
             Linker linker = Linker.nativeLinker();
             SymbolLookup lookup = SymbolLookup.loaderLookup();
@@ -1028,6 +1068,25 @@ public class WorkspaceController implements Initializable {
             getLayerVisibilityMH = linker.downcallHandle(lookup.find("getLayerVisibility").orElseThrow(), FunctionDescriptor.of(ValueLayout.JAVA_BOOLEAN, ValueLayout.ADDRESS, ValueLayout.JAVA_INT));
             getLayerOpacityMH = linker.downcallHandle(lookup.find("getLayerOpacity").orElseThrow(), FunctionDescriptor.of(ValueLayout.JAVA_FLOAT, ValueLayout.ADDRESS, ValueLayout.JAVA_INT));
             copyLayerNameMH = linker.downcallHandle(lookup.find("copyLayerName").orElseThrow(), FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.JAVA_INT));
+
+            drawWireframeCubeGuideMH = linker.downcallHandle(
+                lookup.find("drawWireframeCubeGuide").orElseThrow(),
+                FunctionDescriptor.of(
+                    ValueLayout.JAVA_BOOLEAN,
+                    ValueLayout.ADDRESS, // engineHandle
+                    ValueLayout.ADDRESS, // pixelBuffer
+                    ValueLayout.JAVA_INT,     // width
+                    ValueLayout.JAVA_INT,     // height
+                    ValueLayout.JAVA_FLOAT,   // halfSize
+                    ValueLayout.JAVA_FLOAT,   // rotX
+                    ValueLayout.JAVA_FLOAT,   // rotY
+                    ValueLayout.JAVA_FLOAT,   // rotZ
+                    ValueLayout.JAVA_FLOAT,   // scale
+                    ValueLayout.JAVA_FLOAT,   // fovDistance
+                    ValueLayout.JAVA_INT,     // colorArgb
+                    ValueLayout.JAVA_INT      // strokeSize
+                )
+            );
 
             AppLogger.info("Native engine FFM API başarıyla bağlandı.");
         } catch (Throwable t) {

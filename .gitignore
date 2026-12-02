@@ -34,6 +34,12 @@ buildNumber.properties
 .mvn/timing.properties
 .mvn/wrapper/maven-wrapper.jar
 
+# Rust
+src/main/rust/target/
+
+# Backup / temp files
+*~
+
 # IDEs (IntelliJ, VSCode, Eclipse)
 .idea/
 *.iml
@@ -71,3 +77,4 @@ InkEra-Fırça*.jpg
 
 # Farklı bir proje notumdan araya kaynamış ATTENTION.md dosyası:
 ATTENTION.md
+Başkılsız.md

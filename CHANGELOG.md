@@ -8,6 +8,19 @@
 
 ---
 
+## 2026-12-02
+
+- **Eklenenler**
+  - **Rust Çizim & Katman Motoru (`src/main/rust`):** C++ tabanlı motor (`src/main/cpp`) Rust (`cdylib` + `flate2` zlib sıkıştırma) üzerine taşındı; JavaFX tarafıyla Project Panama (FFM API) üzerinden sıfır kopya (`Arena` / `MemorySegment`) iletişim ve `catch_unwind` koruması eklendi.
+  - **3D Rotasyon ve Küp Rehberi (`src/main/rust/src/math3d.rs`):** `(i, j, k) * Rx(A) * Ry(B) * Rz(C)` matris dönüşümü, perspektif/ortografik izdüşüm (`project_to_canvas`), tel kafes küp çizimi (`draw_wireframe_cube`) ve birim testleri (`cargo test`) eklendi; çizim ekranındaki sağ araç çubuğuna (`workspace_main.fxml`, `WorkspaceController`) küp rehberi butonu (`cubeGuideBtn`) bağlandı.
+  - **GLB / STL Mesh Yükleyici ve Keskin Kenar Çıkarıcı (`src/main/rust/src/mesh_loader.rs`):** Binary/ASCII STL ve glTF 2.0 binary (GLB) dosyalarını okuyan, bounding box merkezine/ölçeğine normalize eden ve normal açı eşiğine göre keskin kenarları (`extract_feature_edges`) çıkaran modül ile `loadGuideMesh` / `renderGuideMesh` FFI fonksiyonları eklendi.
+  - **3D Sahneler Sekmesi ve Bağımsız 3D Sahne Masası:** Ana menüye **3D** sekmesi (`home.fxml`, `HomeController`), `~/.config/inkera/3d` kayıtlarını listeleyen `3d_gallery.fxml` + `ThreeDGalleryController` ve GLB/STL yükleme, X/Y/Z rotasyon, ölçek, perspektif ve keskin kenar açısı ayarları sunan bağımsız `ThreeDEditorWindow` penceresi eklendi.
+
+- **Değiştirilenler / Kaldırılanlar**
+  - **C++ Motorun Kaldırılması:** Eski C++ kaynakları ve CMake yapılandırması (`src/main/cpp`) bu kopyadan kaldırılarak yerini Rust motoruna bıraktı.
+
+---
+
 ## 2026-11-17
 
 - **Eklenenler**

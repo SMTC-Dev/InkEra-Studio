@@ -77,6 +77,12 @@ public class HomeController implements Initializable {
         }
     }
 
+    @FXML
+    private void showThreeDGallery() {
+        setSidebarVisible(true);
+        loadView("/com/inkera/fxml/3d_gallery.fxml");
+    }
+
     public static void showOverlayPanel(Region cardNode) {
         if (centerStack == null) return;
         hideOverlayPanel();

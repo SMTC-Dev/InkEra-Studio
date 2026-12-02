@@ -1,0 +1,569 @@
+use crate::layer::Layer;
+use crate::math3d::{project_to_canvas, Vec3};
+use crate::tool::Pencil;
+use std::collections::HashMap;
+use std::fs::File;
+use std::io::Read;
+use std::path::Path;
+
+#[derive(Clone, Debug)]
+pub struct Triangle {
+    pub a: Vec3,
+    pub b: Vec3,
+    pub c: Vec3,
+}
+
+impl Triangle {
+    pub fn normal(&self) -> Vec3 {
+        let ux = self.b.x - self.a.x;
+        let uy = self.b.y - self.a.y;
+        let uz = self.b.z - self.a.z;
+
+        let vx = self.c.x - self.a.x;
+        let vy = self.c.y - self.a.y;
+        let vz = self.c.z - self.a.z;
+
+        let nx = uy * vz - uz * vy;
+        let ny = uz * vx - ux * vz;
+        let nz = ux * vy - uy * vx;
+
+        let len = (nx * nx + ny * ny + nz * nz).sqrt();
+        if len <= 1e-8 {
+            Vec3::new(0.0, 1.0, 0.0)
+        } else {
+            Vec3::new(nx / len, ny / len, nz / len)
+        }
+    }
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct MeshData {
+    pub triangles: Vec<Triangle>,
+}
+
+impl MeshData {
+    /// Modeli bounding box merkezine taşır ve en büyük ekseni `target_max_extent` olacak şekilde ölçekler.
+    pub fn normalize_to_extent(&mut self, target_max_extent: f32) {
+        if self.triangles.is_empty() || target_max_extent <= 0.0 {
+            return;
+        }
+
+        let mut min_x = f32::INFINITY;
+        let mut min_y = f32::INFINITY;
+        let mut min_z = f32::INFINITY;
+        let mut max_x = f32::NEG_INFINITY;
+        let mut max_y = f32::NEG_INFINITY;
+        let mut max_z = f32::NEG_INFINITY;
+
+        for t in &self.triangles {
+            for p in [t.a, t.b, t.c] {
+                min_x = min_x.min(p.x);
+                min_y = min_y.min(p.y);
+                min_z = min_z.min(p.z);
+                max_x = max_x.max(p.x);
+                max_y = max_y.max(p.y);
+                max_z = max_z.max(p.z);
+            }
+        }
+
+        let cx = (min_x + max_x) * 0.5;
+        let cy = (min_y + max_y) * 0.5;
+        let cz = (min_z + max_z) * 0.5;
+
+        let span_x = (max_x - min_x).max(0.0);
+        let span_y = (max_y - min_y).max(0.0);
+        let span_z = (max_z - min_z).max(0.0);
+        let max_span = span_x.max(span_y).max(span_z);
+
+        let scale = if max_span > 1e-8 {
+            target_max_extent / max_span
+        } else {
+            1.0
+        };
+
+        for t in &mut self.triangles {
+            for p in [&mut t.a, &mut t.b, &mut t.c] {
+                p.x = (p.x - cx) * scale;
+                p.y = (p.y - cy) * scale;
+                p.z = (p.z - cz) * scale;
+            }
+        }
+    }
+
+    /// Keskin kenarları (veya açık sınır kenarlarını) çıkarır.
+    /// `crease_angle_deg`: İki komşu üçgen normali arasındaki açı bu değerden büyükse kenar eklenir.
+    pub fn extract_feature_edges(&self, crease_angle_deg: f32) -> Vec<(Vec3, Vec3)> {
+        if self.triangles.is_empty() {
+            return Vec::new();
+        }
+
+        #[derive(Clone, Copy, PartialEq, Eq, Hash)]
+        struct QuantKey(i32, i32, i32);
+
+        fn quantize(v: Vec3) -> QuantKey {
+            QuantKey(
+                (v.x * 10000.0).round() as i32,
+                (v.y * 10000.0).round() as i32,
+                (v.z * 10000.0).round() as i32,
+            )
+        }
+
+        type EdgeKey = (QuantKey, QuantKey);
+        fn make_edge_key(p0: Vec3, p1: Vec3) -> EdgeKey {
+            let k0 = quantize(p0);
+            let k1 = quantize(p1);
+            if (k0.0, k0.1, k0.2) <= (k1.0, k1.1, k1.2) {
+                (k0, k1)
+            } else {
+                (k1, k0)
+            }
+        }
+
+        struct EdgeEntry {
+            p0: Vec3,
+            p1: Vec3,
+            normals: Vec<Vec3>,
+        }
+
+        let mut map: HashMap<EdgeKey, EdgeEntry> = HashMap::with_capacity(self.triangles.len() * 2);
+
+        for tri in &self.triangles {
+            let n = tri.normal();
+            let tri_edges = [(tri.a, tri.b), (tri.b, tri.c), (tri.c, tri.a)];
+            for (ea, eb) in tri_edges {
+                let key = make_edge_key(ea, eb);
+                let entry = map.entry(key).or_insert_with(|| EdgeEntry {
+                    p0: ea,
+                    p1: eb,
+                    normals: Vec::with_capacity(2),
+                });
+                entry.normals.push(n);
+            }
+        }
+
+        let threshold_rad = crease_angle_deg.clamp(0.0, 180.0).to_radians();
+        let cos_threshold = threshold_rad.cos();
+
+        let mut result = Vec::new();
+        for entry in map.values() {
+            if entry.normals.len() == 1 {
+                // Açık / sınır kenarı
+                result.push((entry.p0, entry.p1));
+            } else if entry.normals.len() >= 2 {
+                let n0 = entry.normals[0];
+                let n1 = entry.normals[1];
+                let dot = (n0.x * n1.x + n0.y * n1.y + n0.z * n1.z).clamp(-1.0, 1.0);
+                // dot < cos(threshold) => açı threshold'dan büyük (keskin köşe)
+                if dot < cos_threshold {
+                    result.push((entry.p0, entry.p1));
+                }
+            }
+        }
+
+        result
+    }
+}
+
+pub fn load_mesh_from_file(file_path: &str) -> Result<MeshData, String> {
+    let path = Path::new(file_path);
+    let mut file = File::open(path).map_err(|e| format!("Dosya açılamadı: {}", e))?;
+    let mut bytes = Vec::new();
+    file.read_to_end(&mut bytes)
+        .map_err(|e| format!("Dosya okunamadı: {}", e))?;
+
+    let ext = path
+        .extension()
+        .and_then(|s| s.to_str())
+        .map(|s| s.to_ascii_lowercase())
+        .unwrap_or_default();
+
+    match ext.as_str() {
+        "stl" => parse_stl(&bytes),
+        "glb" => parse_glb(&bytes),
+        _ => {
+            if bytes.starts_with(b"glTF") {
+                parse_glb(&bytes)
+            } else {
+                parse_stl(&bytes)
+            }
+        }
+    }
+}
+
+fn parse_stl(bytes: &[u8]) -> Result<MeshData, String> {
+    // Binary STL: en az 84 byte + 50 * tri_count
+    if bytes.len() >= 84 {
+        let tri_count = u32::from_le_bytes([bytes[80], bytes[81], bytes[82], bytes[83]]) as usize;
+        let expected_len = 84usize.saturating_add(tri_count.saturating_mul(50));
+        if expected_len == bytes.len() {
+            let mut triangles = Vec::with_capacity(tri_count);
+            let mut offset = 84usize;
+            for _ in 0..tri_count {
+                // İlk 12 byte normal, sonraki 36 byte 3 vertex (her biri 3x f32), son 2 byte attribute
+                let read_v3 = |off: usize| -> Vec3 {
+                    let x = f32::from_le_bytes([bytes[off], bytes[off + 1], bytes[off + 2], bytes[off + 3]]);
+                    let y = f32::from_le_bytes([bytes[off + 4], bytes[off + 5], bytes[off + 6], bytes[off + 7]]);
+                    let z = f32::from_le_bytes([bytes[off + 8], bytes[off + 9], bytes[off + 10], bytes[off + 11]]);
+                    Vec3::new(x, y, z)
+                };
+                let a = read_v3(offset + 12);
+                let b = read_v3(offset + 24);
+                let c = read_v3(offset + 36);
+                triangles.push(Triangle { a, b, c });
+                offset += 50;
+            }
+            return Ok(MeshData { triangles });
+        }
+    }
+
+    // ASCII STL fallback
+    let text = String::from_utf8_lossy(bytes);
+    let mut verts: Vec<Vec3> = Vec::new();
+    let mut triangles = Vec::new();
+
+    for line in text.lines() {
+        let trimmed = line.trim();
+        if let Some(rest) = trimmed.strip_prefix("vertex ") {
+            let parts: Vec<f32> = rest
+                .split_whitespace()
+                .filter_map(|tok| tok.parse::<f32>().ok())
+                .collect();
+            if parts.len() >= 3 {
+                verts.push(Vec3::new(parts[0], parts[1], parts[2]));
+                if verts.len() == 3 {
+                    triangles.push(Triangle {
+                        a: verts[0],
+                        b: verts[1],
+                        c: verts[2],
+                    });
+                    verts.clear();
+                }
+            }
+        }
+    }
+
+    if triangles.is_empty() {
+        return Err("STL dosyasında geçerli üçgen bulunamadı.".to_string());
+    }
+    Ok(MeshData { triangles })
+}
+
+fn parse_glb(bytes: &[u8]) -> Result<MeshData, String> {
+    if bytes.len() < 20 {
+        return Err("GLB dosyası çok kısa.".to_string());
+    }
+    let magic = u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]);
+    if magic != 0x4654_6C67 {
+        return Err("Geçersiz GLB magic değeri.".to_string());
+    }
+    let version = u32::from_le_bytes([bytes[4], bytes[5], bytes[6], bytes[7]]);
+    if version != 2 {
+        return Err(format!("Desteklenmeyen GLB sürümü: {}", version));
+    }
+
+    let mut pos = 12usize;
+    let mut json_str: Option<String> = None;
+    let mut bin_slice: Option<&[u8]> = None;
+
+    while pos + 8 <= bytes.len() {
+        let chunk_len = u32::from_le_bytes([bytes[pos], bytes[pos + 1], bytes[pos + 2], bytes[pos + 3]]) as usize;
+        let chunk_type = u32::from_le_bytes([bytes[pos + 4], bytes[pos + 5], bytes[pos + 6], bytes[pos + 7]]);
+        pos += 8;
+        if pos + chunk_len > bytes.len() {
+            break;
+        }
+        let chunk_data = &bytes[pos..pos + chunk_len];
+        pos += chunk_len;
+
+        match chunk_type {
+            0x4E4F_534A => {
+                // JSON
+                let raw = std::str::from_utf8(chunk_data)
+                    .map_err(|e| format!("GLB JSON UTF-8 hatası: {}", e))?;
+                json_str = Some(raw.trim_end_matches('\0').trim().to_string());
+            }
+            0x004E_4942 => {
+                // BIN
+                bin_slice = Some(chunk_data);
+            }
+            _ => {}
+        }
+    }
+
+    let json = json_str.ok_or_else(|| "GLB içinde JSON chunk bulunamadı.".to_string())?;
+    let bin = bin_slice.ok_or_else(|| "GLB içinde BIN chunk bulunamadı.".to_string())?;
+
+    // Hafif JSON alan çıkarıcı (harici JSON crate gerektirmeden `POSITION` ve `indices` accessor'larını okur)
+    extract_glb_triangles(&json, bin)
+}
+
+fn extract_glb_triangles(json: &str, bin: &[u8]) -> Result<MeshData, String> {
+    // BufferView'leri parse et: [{"buffer":..., "byteOffset":..., "byteLength":...}, ...]
+    struct BufferView {
+        offset: usize,
+        length: usize,
+    }
+    struct Accessor {
+        buffer_view: usize,
+        byte_offset: usize,
+        component_type: u32,
+        count: usize,
+    }
+
+    let mut buffer_views: Vec<BufferView> = Vec::new();
+    if let Some(bv_pos) = json.find("\"bufferViews\"") {
+        if let Some(arr_start) = json[bv_pos..].find('[') {
+            let arr_slice = &json[bv_pos + arr_start..];
+            if let Some(arr_end) = find_matching_bracket(arr_slice, '[', ']') {
+                for obj in split_top_level_objects(&arr_slice[1..arr_end]) {
+                    let off = find_usize_field(&obj, "byteOffset").unwrap_or(0);
+                    let len = find_usize_field(&obj, "byteLength").unwrap_or(0);
+                    buffer_views.push(BufferView { offset: off, length: len });
+                }
+            }
+        }
+    }
+
+    let mut accessors: Vec<Accessor> = Vec::new();
+    if let Some(acc_pos) = json.find("\"accessors\"") {
+        if let Some(arr_start) = json[acc_pos..].find('[') {
+            let arr_slice = &json[acc_pos + arr_start..];
+            if let Some(arr_end) = find_matching_bracket(arr_slice, '[', ']') {
+                for obj in split_top_level_objects(&arr_slice[1..arr_end]) {
+                    let bv = find_usize_field(&obj, "bufferView").unwrap_or(usize::MAX);
+                    let off = find_usize_field(&obj, "byteOffset").unwrap_or(0);
+                    let comp = find_usize_field(&obj, "componentType").unwrap_or(0) as u32;
+                    let cnt = find_usize_field(&obj, "count").unwrap_or(0);
+                    accessors.push(Accessor {
+                        buffer_view: bv,
+                        byte_offset: off,
+                        component_type: comp,
+                        count: cnt,
+                    });
+                }
+            }
+        }
+    }
+
+    // Primitive'lerdeki POSITION ve indices accessor indekslerini topla
+    let mut primitives: Vec<(usize, Option<usize>)> = Vec::new();
+    let mut search_from = 0usize;
+    while let Some(pos_idx) = json[search_from..].find("\"POSITION\"") {
+        let abs_pos = search_from + pos_idx;
+        if let Some(colon) = json[abs_pos..].find(':') {
+            let after_colon = &json[abs_pos + colon + 1..];
+            if let Some(pos_acc) = parse_leading_usize(after_colon) {
+                // Aynı primitive bloğu içinde "indices" ara (yakın kapsamdaki `}`)
+                let block_end = json[abs_pos..].find('}').map(|d| abs_pos + d).unwrap_or(json.len());
+                let block_str = &json[abs_pos..block_end];
+                let idx_acc = block_str.find("\"indices\"").and_then(|i_pos| {
+                    let sub = &block_str[i_pos..];
+                    sub.find(':').and_then(|c| parse_leading_usize(&sub[c + 1..]))
+                });
+                primitives.push((pos_acc, idx_acc));
+            }
+        }
+        search_from = abs_pos + 10;
+    }
+
+    let mut triangles = Vec::new();
+
+    for (pos_acc_idx, idx_acc_opt) in primitives {
+        let Some(pos_acc) = accessors.get(pos_acc_idx) else { continue; };
+        let Some(pos_bv) = buffer_views.get(pos_acc.buffer_view) else { continue; };
+
+        let start = pos_bv.offset.saturating_add(pos_acc.byte_offset);
+        let needed = pos_acc.count.saturating_mul(12);
+        if start.saturating_add(needed) > bin.len() {
+            continue;
+        }
+
+        let mut positions = Vec::with_capacity(pos_acc.count);
+        for i in 0..pos_acc.count {
+            let p = start + i * 12;
+            let x = f32::from_le_bytes([bin[p], bin[p + 1], bin[p + 2], bin[p + 3]]);
+            let y = f32::from_le_bytes([bin[p + 4], bin[p + 5], bin[p + 6], bin[p + 7]]);
+            let z = f32::from_le_bytes([bin[p + 8], bin[p + 9], bin[p + 10], bin[p + 11]]);
+            positions.push(Vec3::new(x, y, z));
+        }
+
+        if let Some(idx_acc_idx) = idx_acc_opt {
+            if let Some(idx_acc) = accessors.get(idx_acc_idx) {
+                if let Some(idx_bv) = buffer_views.get(idx_acc.buffer_view) {
+                    let i_start = idx_bv.offset.saturating_add(idx_acc.byte_offset);
+                    let stride = match idx_acc.component_type {
+                        5121 => 1usize, // UNSIGNED_BYTE
+                        5123 => 2usize, // UNSIGNED_SHORT
+                        5125 => 4usize, // UNSIGNED_INT
+                        _ => 0usize,
+                    };
+                    if stride > 0 && i_start.saturating_add(idx_acc.count.saturating_mul(stride)) <= bin.len() {
+                        let mut indices = Vec::with_capacity(idx_acc.count);
+                        for i in 0..idx_acc.count {
+                            let off = i_start + i * stride;
+                            let val = match idx_acc.component_type {
+                                5121 => bin[off] as usize,
+                                5123 => u16::from_le_bytes([bin[off], bin[off + 1]]) as usize,
+                                5125 => u32::from_le_bytes([bin[off], bin[off + 1], bin[off + 2], bin[off + 3]]) as usize,
+                                _ => 0,
+                            };
+                            indices.push(val);
+                        }
+                        for tri_chunk in indices.chunks_exact(3) {
+                            if let (Some(&a), Some(&b), Some(&c)) = (
+                                positions.get(tri_chunk[0]),
+                                positions.get(tri_chunk[1]),
+                                positions.get(tri_chunk[2]),
+                            ) {
+                                triangles.push(Triangle { a, b, c });
+                            }
+                        }
+                        continue;
+                    }
+                }
+            }
+        }
+
+        // Index yoksa doğrudan ardışık üçgenler
+        for tri_chunk in positions.chunks_exact(3) {
+            triangles.push(Triangle {
+                a: tri_chunk[0],
+                b: tri_chunk[1],
+                c: tri_chunk[2],
+            });
+        }
+    }
+
+    if triangles.is_empty() {
+        return Err("GLB dosyasında üçgen geometrisi bulunamadı.".to_string());
+    }
+    Ok(MeshData { triangles })
+}
+
+fn find_matching_bracket(s: &str, open: char, close: char) -> Option<usize> {
+    let mut depth = 0usize;
+    let mut in_str = false;
+    let mut escape = false;
+    for (idx, ch) in s.char_indices() {
+        if escape {
+            escape = false;
+            continue;
+        }
+        if ch == '\\' && in_str {
+            escape = true;
+            continue;
+        }
+        if ch == '"' {
+            in_str = !in_str;
+            continue;
+        }
+        if in_str {
+            continue;
+        }
+        if ch == open {
+            depth += 1;
+        } else if ch == close {
+            depth = depth.saturating_sub(1);
+            if depth == 0 {
+                return Some(idx);
+            }
+        }
+    }
+    None
+}
+
+fn split_top_level_objects(s: &str) -> Vec<String> {
+    let mut objs = Vec::new();
+    let mut depth = 0usize;
+    let mut start: Option<usize> = None;
+    let mut in_str = false;
+    let mut escape = false;
+
+    for (idx, ch) in s.char_indices() {
+        if escape {
+            escape = false;
+            continue;
+        }
+        if ch == '\\' && in_str {
+            escape = true;
+            continue;
+        }
+        if ch == '"' {
+            in_str = !in_str;
+            continue;
+        }
+        if in_str {
+            continue;
+        }
+        if ch == '{' {
+            if depth == 0 {
+                start = Some(idx);
+            }
+            depth += 1;
+        } else if ch == '}' {
+            depth = depth.saturating_sub(1);
+            if depth == 0 {
+                if let Some(st) = start.take() {
+                    objs.push(s[st..=idx].to_string());
+                }
+            }
+        }
+    }
+    objs
+}
+
+fn find_usize_field(obj: &str, key: &str) -> Option<usize> {
+    let pat = format!("\"{}\"", key);
+    let pos = obj.find(&pat)?;
+    let after = &obj[pos + pat.len()..];
+    let colon = after.find(':')?;
+    parse_leading_usize(&after[colon + 1..])
+}
+
+fn parse_leading_usize(s: &str) -> Option<usize> {
+    let digits: String = s
+        .trim_start()
+        .chars()
+        .take_while(|c| c.is_ascii_digit())
+        .collect();
+    if digits.is_empty() {
+        None
+    } else {
+        digits.parse::<usize>().ok()
+    }
+}
+
+/// Yüklenen mesh'in keskin kenarlarını döndürüp izdüşürerek katmana çizer.
+pub fn draw_mesh_guide(
+    layer: &mut Layer,
+    pencil: &mut Pencil,
+    edges: &[(Vec3, Vec3)],
+    rot_x: f32,
+    rot_y: f32,
+    rot_z: f32,
+    scale: f32,
+    fov_distance: f32,
+    color_argb: u32,
+    stroke_size: i32,
+) {
+    let w = layer.width();
+    let h = layer.height();
+    if w <= 0 || h <= 0 || edges.is_empty() {
+        return;
+    }
+
+    let prev_size = pencil.get_size();
+    pencil.set_color(color_argb);
+    pencil.set_size(stroke_size.clamp(1, 20));
+    pencil.set_pressure(1.0);
+
+    for &(p0, p1) in edges {
+        let r0 = p0.rotate_xyz_row_order(rot_x, rot_y, rot_z);
+        let r1 = p1.rotate_xyz_row_order(rot_x, rot_y, rot_z);
+        let (x0, y0) = project_to_canvas(r0, w, h, scale, fov_distance);
+        let (x1, y1) = project_to_canvas(r1, w, h, scale, fov_distance);
+        pencil.apply_line(layer, x0, y0, x1, y1, 1.0, 1.0);
+    }
+
+    pencil.set_size(prev_size);
+}
