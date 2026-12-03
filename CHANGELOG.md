@@ -16,6 +16,9 @@
   - **InkEra 3D Formatı (`.i3d`):** `~/.config/inkera/3d/` altında sahne, kamera, grid ve keskin kenar ayarlarını `I3D1` ikili başlığı ve JSON üstveri yapısında saklayan hafif format yazımı eklendi.
   - **Yırtılmasız Önizleme Döngüsü (`renderScenePreview` & `AnimationTimer`):** Önizleme çizimi tek FFI çağrısında birleştirildi ve `AnimationTimer` ile frame başına senkronize edilerek sürükleme sırasında ekran yırtılması ve gereksiz kanvas sıfırlama logları giderildi.
   - **Z-Buffer Derinlik Elemesi ve Gradyan Işık Yüzeyi (`src/main/rust/src/lib.rs`):** Arka çizgiler kapalıyken (`!show_back_lines`) piksel bazlı derinlik tamponu (`zbuf`) ile gizli yüzey/iç detay elemesi, ön/dış kenar çizimi ve yalnızca Gradyan modunda yüzey tonlaması eklendi.
+  - **Binary `.ink3d` Formatı (`i3d_format.rs`) ve Klasörlü 3D Galeri (`ThreeDGalleryController`):** Eski JSON tabanlı `.i3d` yapısı `zlib` sıkıştırmalı ikili `I3D2` formatına (`.ink3d`) taşındı; `~/.config/inkera/3d/` altında iç içe klasör/grup oluşturma ve gezinti desteği eklendi.
+  - **Proxy/LOD Hızlı Önizleme ve Alt-Orta Toast (`ThreeDEditorWindow`, `style.css`):** Fare sürükleme/scroll sırasında 12 bin kenarlık hafif proxy ile akıcı hareket, bırakıldığında alt-ortada `ProgressBar` toast'ı ile tam detay (Z-Buffer) geçişi eklendi.
+  - **Genişletilmiş 3D Kontrolleri ve GLB/OBJ Desteği (`mesh_loader.rs`, `ThreeDEditorWindow`):** GLB `byteStride`/sıra bağımsız okuma düzeltildi ve Wavefront `.obj` (çokgen fan triangülasyonu + negatif indeks destekli) eklendi; orta tıkla kamera taşıma (pan), çizgi kalınlığı, ayrı çizgi/ışık materyali renk seçicileri ve tüm slider'lara sayısal giriş kutuları eklendi.
 
 - **Düzeltilenler / Optimizasyonlar**
   - **Ön-Hesaplanmış Silüet Adayları (`mesh_loader.rs` & `lib.rs`):** Her karede yeniden kurulan `HashMap` kaldırıldı; komşu üçgen normalleri model yüklenirken tek seferde `SilhouetteCandidate` listesine çıkarılarak kare başına silüet taraması `O(N)` düz döngüye indirildi.

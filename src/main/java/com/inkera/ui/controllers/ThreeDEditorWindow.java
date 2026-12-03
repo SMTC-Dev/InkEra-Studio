@@ -378,16 +378,17 @@ public class ThreeDEditorWindow {
         fileStatusLbl.setStyle("-fx-text-fill: #bbb; -fx-font-size: 11px;");
         fileStatusLbl.setWrapText(true);
 
-        Button openModelBtn = new Button("📂 STL / GLB / INK3D Yükle");
+        Button openModelBtn = new Button("STL / OBJ / GLB / INK3D Yükle");
         openModelBtn.setMaxWidth(Double.MAX_VALUE);
         openModelBtn.setStyle("-fx-background-color: #3c3f41; -fx-text-fill: white; -fx-padding: 8; -fx-cursor: hand;");
         openModelBtn.setOnAction(e -> {
             FileChooser chooser = new FileChooser();
-            chooser.setTitle("3D Model Seç (.stl / .glb / .ink3d)");
+            chooser.setTitle("3D Model Seç (.stl / .glb / .obj / .ink3d)");
             chooser.getExtensionFilters().addAll(
-                new FileChooser.ExtensionFilter("Desteklenen 3D (*.stl, *.glb, *.ink3d)", "*.stl", "*.glb", "*.ink3d"),
+                new FileChooser.ExtensionFilter("Desteklenen 3D (*.stl, *.glb, *.obj, *.ink3d)", "*.stl", "*.glb", "*.obj", "*.ink3d"),
                 new FileChooser.ExtensionFilter("STL Mesh (*.stl)", "*.stl"),
                 new FileChooser.ExtensionFilter("GLB Binary (*.glb)", "*.glb"),
+                new FileChooser.ExtensionFilter("Wavefront OBJ (*.obj)", "*.obj"),
                 new FileChooser.ExtensionFilter("InkEra 3D (*.ink3d)", "*.ink3d")
             );
             File chosen = chooser.showOpenDialog(stage);

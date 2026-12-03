@@ -313,6 +313,7 @@ pub fn load_mesh_from_file(file_path: &str) -> Result<MeshData, String> {
     match ext.as_str() {
         "stl" => parse_stl(&bytes),
         "glb" => parse_glb(&bytes),
+        "obj" => parse_obj(&bytes),
         _ => {
             if bytes.starts_with(b"glTF") {
                 parse_glb(&bytes)
@@ -374,6 +375,61 @@ fn parse_stl(bytes: &[u8]) -> Result<MeshData, String> {
 
     if triangles.is_empty() {
         return Err("STL dosyasında geçerli üçgen bulunamadı.".to_string());
+    }
+    Ok(MeshData { triangles })
+}
+
+fn parse_obj(bytes: &[u8]) -> Result<MeshData, String> {
+    let text = String::from_utf8_lossy(bytes);
+    let mut positions: Vec<Vec3> = Vec::new();
+    let mut triangles: Vec<Triangle> = Vec::new();
+
+    for line in text.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() || trimmed.starts_with('#') {
+            continue;
+        }
+
+        if let Some(rest) = trimmed.strip_prefix("v ") {
+            let mut parts = rest.split_whitespace();
+            if let (Some(xs), Some(ys), Some(zs)) = (parts.next(), parts.next(), parts.next()) {
+                if let (Ok(x), Ok(y), Ok(z)) = (xs.parse::<f32>(), ys.parse::<f32>(), zs.parse::<f32>()) {
+                    positions.push(Vec3::new(x, y, z));
+                }
+            }
+        } else if let Some(rest) = trimmed.strip_prefix("f ") {
+            let mut face_verts: Vec<Vec3> = Vec::new();
+            for tok in rest.split_whitespace() {
+                let idx_str = tok.split('/').next().unwrap_or("");
+                if let Ok(raw_idx) = idx_str.parse::<isize>() {
+                    let resolved = if raw_idx > 0 {
+                        (raw_idx - 1) as usize
+                    } else if raw_idx < 0 {
+                        positions.len().saturating_add_signed(raw_idx)
+                    } else {
+                        continue;
+                    };
+                    if let Some(&v) = positions.get(resolved) {
+                        face_verts.push(v);
+                    }
+                }
+            }
+            // Dörtgen veya çokgen yüzeyleri üçgenlere böl (fan triangulation)
+            if face_verts.len() >= 3 {
+                let v0 = face_verts[0];
+                for i in 1..(face_verts.len() - 1) {
+                    triangles.push(Triangle {
+                        a: v0,
+                        b: face_verts[i],
+                        c: face_verts[i + 1],
+                    });
+                }
+            }
+        }
+    }
+
+    if triangles.is_empty() {
+        return Err("OBJ dosyasında geçerli üçgen bulunamadı.".to_string());
     }
     Ok(MeshData { triangles })
 }
