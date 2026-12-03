@@ -480,3 +480,35 @@
     -fx-background-color: #3c3f41;
     -fx-background-radius: 4;
 }
+
+/* 3D Sahne Alt-Orta Yükleme Toast'ı */
+.inkera-toast {
+    -fx-background-color: rgba(24, 24, 26, 0.92);
+    -fx-border-color: #fdb547;
+    -fx-border-width: 1;
+    -fx-border-radius: 8;
+    -fx-background-radius: 8;
+    -fx-padding: 8 16 8 16;
+    -fx-effect: dropshadow(gaussian, rgba(0, 0, 0, 0.55), 14, 0, 0, 4);
+}
+
+.inkera-toast-label {
+    -fx-text-fill: #f2f4f8;
+    -fx-font-size: 12px;
+    -fx-font-weight: bold;
+}
+
+.inkera-toast-progress {
+    -fx-accent: #fdb547;
+    -fx-pref-width: 140px;
+    -fx-pref-height: 10px;
+}
+
+.inkera-toast-progress .track {
+    -fx-background-color: #333336;
+    -fx-background-radius: 4;
+}
+
+.inkera-toast-progress .bar {
+    -fx-background-radius: 4;
+}

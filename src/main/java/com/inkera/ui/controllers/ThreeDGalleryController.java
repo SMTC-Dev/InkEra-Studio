@@ -3,79 +3,92 @@ package com.inkera.ui.controllers;
 import com.inkera.util.AppLogger;
 
 import javafx.fxml.FXML;
-import javafx.geometry.Pos;
 import javafx.scene.control.Button;
 import javafx.scene.control.ContextMenu;
 import javafx.scene.control.Label;
 import javafx.scene.control.MenuItem;
 import javafx.scene.control.OverrunStyle;
-import javafx.scene.control.TextField;
+import javafx.scene.control.TextInputDialog;
 import javafx.scene.input.MouseButton;
 import javafx.scene.input.MouseEvent;
 import javafx.scene.layout.FlowPane;
-import javafx.scene.layout.HBox;
-import javafx.scene.layout.Priority;
-import javafx.scene.layout.Region;
 import javafx.scene.layout.StackPane;
 import javafx.scene.layout.VBox;
 
 import java.io.File;
-import java.io.FileWriter;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
-import java.util.UUID;
-import java.util.regex.Matcher;
-import java.util.regex.Pattern;
+import java.util.Arrays;
+import java.util.Comparator;
 
 public class ThreeDGalleryController {
 
     @FXML private FlowPane scenesFlowPane;
     @FXML private VBox newSceneCard;
+    @FXML private Button backFolderBtn;
+    @FXML private Button newFolderBtn;
+    @FXML private Label pathLabel;
+
+    private Path rootDir;
+    private Path currentDir;
 
     @FXML
     public void initialize() {
+        rootDir = Paths.get(System.getProperty("user.home"), ".config", "inkera", "3d");
+        try {
+            Files.createDirectories(rootDir);
+        } catch (IOException e) {
+            AppLogger.error("3D klasörü oluşturulamadı: " + rootDir, e);
+        }
+        currentDir = rootDir;
+
         if (newSceneCard != null) {
             newSceneCard.setOnMouseClicked(this::handleNewSceneClick);
         }
-        loadScenesToUI();
-    }
-
-    private Path getThreeDStorageDir() {
-        Path dir = Paths.get(System.getProperty("user.home"), ".config", "inkera", "3d");
-        try {
-            Files.createDirectories(dir);
-        } catch (IOException e) {
-            AppLogger.error("3D klasörü oluşturulamadı: " + dir, e);
+        if (backFolderBtn != null) {
+            backFolderBtn.setOnAction(e -> navigateUp());
         }
-        return dir;
+        if (newFolderBtn != null) {
+            newFolderBtn.setOnAction(e -> handleCreateFolder());
+        }
+
+        loadScenesToUI();
     }
 
     private void handleNewSceneClick(MouseEvent event) {
         if (event.getButton() != MouseButton.PRIMARY) {
             return;
         }
-        AppLogger.info("Yeni 3D sahne penceresi açılıyor...");
-        new ThreeDEditorWindow("Yeni_3D_Sahne", "", this::loadScenesToUI).show();
+        AppLogger.info("Yeni 3D sahne penceresi açılıyor -> Klasör: " + currentDir);
+        new ThreeDEditorWindow("Yeni_3D_Sahne", currentDir, null, this::loadScenesToUI).show();
     }
 
-    private void createSceneMetadata(String sceneName, String modelName) {
-        Path storageDir = getThreeDStorageDir();
-        String id = UUID.randomUUID().toString();
-        File jsonFile = storageDir.resolve(sceneName + ".json").toFile();
-
-        try (FileWriter writer = new FileWriter(jsonFile)) {
-            writer.write("{\n");
-            writer.write("  \"id\": \"" + id + "\",\n");
-            writer.write("  \"title\": \"" + sceneName + "\",\n");
-            writer.write("  \"model\": \"" + modelName + "\",\n");
-            writer.write("  \"createdAt\": " + System.currentTimeMillis() + "\n");
-            writer.write("}");
-            AppLogger.info("3D sahne kaydı oluşturuldu: " + jsonFile.getAbsolutePath());
-        } catch (IOException e) {
-            AppLogger.error("3D sahne kaydı yazılamadı.", e);
+    private void navigateUp() {
+        if (currentDir != null && !currentDir.equals(rootDir) && currentDir.getParent() != null) {
+            currentDir = currentDir.getParent();
+            loadScenesToUI();
         }
+    }
+
+    private void handleCreateFolder() {
+        TextInputDialog dialog = new TextInputDialog("Yeni_Grup");
+        dialog.setTitle("Yeni 3D Klasörü");
+        dialog.setHeaderText("Senaryo veya model grubu için klasör adı girin:");
+        dialog.setContentText("Klasör Adı:");
+        dialog.showAndWait().ifPresent(rawName -> {
+            String clean = rawName.trim().replaceAll("[/\\\\]", "_");
+            if (clean.isEmpty()) return;
+            Path newDir = currentDir.resolve(clean);
+            try {
+                Files.createDirectories(newDir);
+                AppLogger.info("3D klasörü oluşturuldu: " + newDir);
+                loadScenesToUI();
+            } catch (IOException e) {
+                AppLogger.error("3D klasörü oluşturulamadı: " + newDir, e);
+            }
+        });
     }
 
     private void loadScenesToUI() {
@@ -84,27 +97,88 @@ public class ThreeDGalleryController {
             scenesFlowPane.getChildren().add(newSceneCard);
         }
 
-        File dir = getThreeDStorageDir().toFile();
-        File[] files = dir.listFiles((d, name) -> name.endsWith(".json"));
-        if (files == null) return;
+        boolean isRoot = currentDir.equals(rootDir);
+        if (backFolderBtn != null) {
+            backFolderBtn.setVisible(!isRoot);
+            backFolderBtn.setManaged(!isRoot);
+        }
+        if (pathLabel != null) {
+            String rel = isRoot ? "/" : "/" + rootDir.relativize(currentDir).toString().replace("\\", "/");
+            pathLabel.setText("Klasör: " + rel);
+        }
 
-        for (File file : files) {
-            try {
-                String content = Files.readString(file.toPath());
-                String title = extractJsonString(content, "title");
-                String model = extractJsonString(content, "model");
-                String modelPath = extractJsonString(content, "modelPath");
-                if (title.isEmpty()) title = file.getName().replaceFirst("\\.json$", "");
-                if (model.isEmpty()) model = "lowpoly";
+        File[] entries = currentDir.toFile().listFiles();
+        if (entries == null) return;
 
-                scenesFlowPane.getChildren().add(createSceneCard(file, title, model, modelPath));
-            } catch (IOException e) {
-                AppLogger.error("3D sahne dosyası okunamadı: " + file.getAbsolutePath(), e);
+        // Önce klasörler, sonra .ink3d dosyaları (alfabetik)
+        Arrays.sort(entries, Comparator
+            .comparing((File f) -> !f.isDirectory())
+            .thenComparing(f -> f.getName().toLowerCase()));
+
+        for (File entry : entries) {
+            if (entry.isDirectory()) {
+                scenesFlowPane.getChildren().add(createFolderCard(entry));
+            } else if (entry.getName().toLowerCase().endsWith(".ink3d")) {
+                scenesFlowPane.getChildren().add(createSceneCard(entry));
             }
         }
     }
 
-    private VBox createSceneCard(File file, String title, String model, String modelPath) {
+    private VBox createFolderCard(File folder) {
+        VBox card = new VBox(12);
+        card.getStyleClass().add("manga-card");
+        card.setStyle("-fx-alignment: top-center;");
+
+        StackPane cover = new StackPane();
+        cover.getStyleClass().add("manga-card-cover");
+        cover.setPrefSize(230, 230);
+        cover.setMinSize(230, 230);
+        cover.setMaxSize(230, 230);
+        cover.setStyle("-fx-min-height: 230px; -fx-max-height: 230px; -fx-background-color: #2c2d30;");
+
+        Label badge = new Label("📁");
+        badge.setStyle("-fx-font-size: 48px;");
+        cover.getChildren().add(badge);
+
+        VBox infoBox = new VBox(4);
+        infoBox.setStyle("-fx-alignment: center;");
+
+        Label titleLabel = new Label(folder.getName());
+        titleLabel.getStyleClass().add("manga-title");
+        titleLabel.setMaxWidth(200);
+        titleLabel.setTextOverrun(OverrunStyle.ELLIPSIS);
+
+        File[] children = folder.listFiles((d, name) -> name.toLowerCase().endsWith(".ink3d") || new File(d, name).isDirectory());
+        int count = children != null ? children.length : 0;
+        Label subLabel = new Label(count + " öğe");
+        subLabel.setStyle("-fx-text-fill: #888; -fx-font-size: 11px;");
+
+        infoBox.getChildren().addAll(titleLabel, subLabel);
+        card.getChildren().addAll(cover, infoBox);
+
+        ContextMenu menu = new ContextMenu();
+        MenuItem deleteItem = new MenuItem("🗑 Klasörü Sil");
+        deleteItem.setStyle("-fx-text-fill: #ff5252; -fx-font-weight: bold;");
+        deleteItem.setOnAction(e -> {
+            deleteRecursive(folder);
+            loadScenesToUI();
+        });
+        menu.getItems().add(deleteItem);
+
+        card.setOnContextMenuRequested(e -> menu.show(card, e.getScreenX(), e.getScreenY()));
+        card.setOnMouseClicked(e -> {
+            if (e.getButton() == MouseButton.PRIMARY) {
+                currentDir = folder.toPath();
+                loadScenesToUI();
+            }
+        });
+
+        return card;
+    }
+
+    private VBox createSceneCard(File i3dFile) {
+        String title = i3dFile.getName().replaceFirst("(?i)\\.ink3d$", "");
+
         VBox card = new VBox(12);
         card.getStyleClass().add("manga-card");
         card.setStyle("-fx-alignment: top-center;");
@@ -116,7 +190,7 @@ public class ThreeDGalleryController {
         cover.setMaxSize(230, 230);
         cover.setStyle("-fx-min-height: 230px; -fx-max-height: 230px;");
 
-        Label badge = new Label("3D");
+        Label badge = new Label("INK3D");
         badge.setStyle("-fx-text-fill: #fdb547; -fx-font-size: 28px; -fx-font-weight: bold;");
         cover.getChildren().add(badge);
 
@@ -126,14 +200,11 @@ public class ThreeDGalleryController {
         Label titleLabel = new Label(title);
         titleLabel.getStyleClass().add("manga-title");
         titleLabel.setMaxWidth(200);
-        titleLabel.setWrapText(false);
         titleLabel.setTextOverrun(OverrunStyle.ELLIPSIS);
 
-        Label subLabel = new Label("Model: " + model);
+        long kb = Math.max(1, i3dFile.length() / 1024);
+        Label subLabel = new Label("Binary .ink3d • " + kb + " KB");
         subLabel.setStyle("-fx-text-fill: #888; -fx-font-size: 11px;");
-        subLabel.setMaxWidth(200);
-        subLabel.setWrapText(false);
-        subLabel.setTextOverrun(OverrunStyle.ELLIPSIS);
 
         infoBox.getChildren().addAll(titleLabel, subLabel);
         card.getChildren().addAll(cover, infoBox);
@@ -142,8 +213,8 @@ public class ThreeDGalleryController {
         MenuItem deleteItem = new MenuItem("🗑 Sahneyi Sil");
         deleteItem.setStyle("-fx-text-fill: #ff5252; -fx-font-weight: bold;");
         deleteItem.setOnAction(e -> {
-            if (file.delete()) {
-                AppLogger.info("3D sahne silindi: " + file.getAbsolutePath());
+            if (i3dFile.delete()) {
+                AppLogger.info("3D sahne silindi: " + i3dFile.getAbsolutePath());
                 loadScenesToUI();
             }
         });
@@ -152,16 +223,23 @@ public class ThreeDGalleryController {
         card.setOnContextMenuRequested(e -> menu.show(card, e.getScreenX(), e.getScreenY()));
         card.setOnMouseClicked(e -> {
             if (e.getButton() == MouseButton.PRIMARY) {
-                AppLogger.info("3D sahne açılıyor -> '" + title + "'");
-                new ThreeDEditorWindow(title, modelPath, this::loadScenesToUI).show();
+                AppLogger.info("Binary .ink3d sahnesi açılıyor -> '" + title + "'");
+                new ThreeDEditorWindow(title, currentDir, i3dFile.toPath(), this::loadScenesToUI).show();
             }
         });
 
         return card;
     }
 
-    private String extractJsonString(String content, String key) {
-        Matcher m = Pattern.compile("\"" + key + "\"\\s*:\\s*\"([^\"]+)\"").matcher(content);
-        return m.find() ? m.group(1) : "";
+    private void deleteRecursive(File target) {
+        if (target.isDirectory()) {
+            File[] children = target.listFiles();
+            if (children != null) {
+                for (File c : children) {
+                    deleteRecursive(c);
+                }
+            }
+        }
+        target.delete();
     }
 }

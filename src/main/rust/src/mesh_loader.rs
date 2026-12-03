@@ -428,6 +428,7 @@ fn extract_glb_triangles(json: &str, bin: &[u8]) -> Result<MeshData, String> {
     struct BufferView {
         offset: usize,
         _length: usize,
+        byte_stride: usize,
     }
     struct Accessor {
         buffer_view: usize,
@@ -444,7 +445,12 @@ fn extract_glb_triangles(json: &str, bin: &[u8]) -> Result<MeshData, String> {
                 for obj in split_top_level_objects(&arr_slice[1..arr_end]) {
                     let off = find_usize_field(&obj, "byteOffset").unwrap_or(0);
                     let len = find_usize_field(&obj, "byteLength").unwrap_or(0);
-                    buffer_views.push(BufferView { offset: off, _length: len });
+                    let stride = find_usize_field(&obj, "byteStride").unwrap_or(0);
+                    buffer_views.push(BufferView {
+                        offset: off,
+                        _length: len,
+                        byte_stride: stride,
+                    });
                 }
             }
         }
@@ -471,23 +477,29 @@ fn extract_glb_triangles(json: &str, bin: &[u8]) -> Result<MeshData, String> {
         }
     }
 
+    // Tüm meshes -> primitives bloklarını sıradan bağımsız oku
     let mut primitives: Vec<(usize, Option<usize>)> = Vec::new();
-    let mut search_from = 0usize;
-    while let Some(pos_idx) = json[search_from..].find("\"POSITION\"") {
-        let abs_pos = search_from + pos_idx;
-        if let Some(colon) = json[abs_pos..].find(':') {
-            let after_colon = &json[abs_pos + colon + 1..];
-            if let Some(pos_acc) = parse_leading_usize(after_colon) {
-                let block_end = json[abs_pos..].find('}').map(|d| abs_pos + d).unwrap_or(json.len());
-                let block_str = &json[abs_pos..block_end];
-                let idx_acc = block_str.find("\"indices\"").and_then(|i_pos| {
-                    let sub = &block_str[i_pos..];
-                    sub.find(':').and_then(|c| parse_leading_usize(&sub[c + 1..]))
-                });
-                primitives.push((pos_acc, idx_acc));
+    if let Some(meshes_pos) = json.find("\"meshes\"") {
+        if let Some(m_start) = json[meshes_pos..].find('[') {
+            let m_slice = &json[meshes_pos + m_start..];
+            if let Some(m_end) = find_matching_bracket(m_slice, '[', ']') {
+                for mesh_obj in split_top_level_objects(&m_slice[1..m_end]) {
+                    if let Some(p_pos) = mesh_obj.find("\"primitives\"") {
+                        if let Some(p_start) = mesh_obj[p_pos..].find('[') {
+                            let p_slice = &mesh_obj[p_pos + p_start..];
+                            if let Some(p_end) = find_matching_bracket(p_slice, '[', ']') {
+                                for prim_obj in split_top_level_objects(&p_slice[1..p_end]) {
+                                    if let Some(pos_acc) = find_usize_field(&prim_obj, "POSITION") {
+                                        let idx_acc = find_usize_field(&prim_obj, "indices");
+                                        primitives.push((pos_acc, idx_acc));
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
             }
         }
-        search_from = abs_pos + 10;
     }
 
     let mut triangles = Vec::new();
@@ -497,14 +509,24 @@ fn extract_glb_triangles(json: &str, bin: &[u8]) -> Result<MeshData, String> {
         let Some(pos_bv) = buffer_views.get(pos_acc.buffer_view) else { continue; };
 
         let start = pos_bv.offset.saturating_add(pos_acc.byte_offset);
-        let needed = pos_acc.count.saturating_mul(12);
-        if start.saturating_add(needed) > bin.len() {
+        let vert_stride = if pos_bv.byte_stride >= 12 {
+            pos_bv.byte_stride
+        } else {
+            12
+        };
+
+        if pos_acc.count == 0
+            || start
+                .saturating_add((pos_acc.count - 1).saturating_mul(vert_stride))
+                .saturating_add(12)
+                > bin.len()
+        {
             continue;
         }
 
         let mut positions = Vec::with_capacity(pos_acc.count);
         for i in 0..pos_acc.count {
-            let p = start + i * 12;
+            let p = start + i * vert_stride;
             let x = f32::from_le_bytes([bin[p], bin[p + 1], bin[p + 2], bin[p + 3]]);
             let y = f32::from_le_bytes([bin[p + 4], bin[p + 5], bin[p + 6], bin[p + 7]]);
             let z = f32::from_le_bytes([bin[p + 8], bin[p + 9], bin[p + 10], bin[p + 11]]);
@@ -515,20 +537,37 @@ fn extract_glb_triangles(json: &str, bin: &[u8]) -> Result<MeshData, String> {
             if let Some(idx_acc) = accessors.get(idx_acc_idx) {
                 if let Some(idx_bv) = buffer_views.get(idx_acc.buffer_view) {
                     let i_start = idx_bv.offset.saturating_add(idx_acc.byte_offset);
-                    let stride = match idx_acc.component_type {
-                        5121 => 1usize,
-                        5123 => 2usize,
-                        5125 => 4usize,
+                    let comp_size = match idx_acc.component_type {
+                        5121 => 1usize, // UNSIGNED_BYTE
+                        5123 => 2usize, // UNSIGNED_SHORT
+                        5125 => 4usize, // UNSIGNED_INT
                         _ => 0usize,
                     };
-                    if stride > 0 && i_start.saturating_add(idx_acc.count.saturating_mul(stride)) <= bin.len() {
+                    let idx_stride = if idx_bv.byte_stride >= comp_size {
+                        idx_bv.byte_stride
+                    } else {
+                        comp_size
+                    };
+
+                    if comp_size > 0
+                        && idx_acc.count > 0
+                        && i_start
+                            .saturating_add((idx_acc.count - 1).saturating_mul(idx_stride))
+                            .saturating_add(comp_size)
+                            <= bin.len()
+                    {
                         let mut indices = Vec::with_capacity(idx_acc.count);
                         for i in 0..idx_acc.count {
-                            let off = i_start + i * stride;
+                            let off = i_start + i * idx_stride;
                             let val = match idx_acc.component_type {
                                 5121 => bin[off] as usize,
                                 5123 => u16::from_le_bytes([bin[off], bin[off + 1]]) as usize,
-                                5125 => u32::from_le_bytes([bin[off], bin[off + 1], bin[off + 2], bin[off + 3]]) as usize,
+                                5125 => u32::from_le_bytes([
+                                    bin[off],
+                                    bin[off + 1],
+                                    bin[off + 2],
+                                    bin[off + 3],
+                                ]) as usize,
                                 _ => 0,
                             };
                             indices.push(val);
@@ -666,6 +705,8 @@ pub fn draw_mesh_guide(
     rot_z: f32,
     scale: f32,
     fov_distance: f32,
+    pan_x: f32,
+    pan_y: f32,
     color_argb: u32,
     stroke_size: i32,
 ) {
@@ -685,7 +726,7 @@ pub fn draw_mesh_guide(
         let r1 = p1.rotate_xyz_row_order(rot_x, rot_y, rot_z);
         let (x0, y0) = project_to_canvas(r0, w, h, scale, fov_distance);
         let (x1, y1) = project_to_canvas(r1, w, h, scale, fov_distance);
-        pencil.apply_line(layer, x0, y0, x1, y1, 1.0, 1.0);
+        pencil.apply_line(layer, x0 + pan_x, y0 + pan_y, x1 + pan_x, y1 + pan_y, 1.0, 1.0);
     }
 
     pencil.set_size(prev_size);
@@ -698,6 +739,8 @@ pub fn draw_rotated_edges(
     rotated_edges: &[(Vec3, Vec3)],
     scale: f32,
     fov_distance: f32,
+    pan_x: f32,
+    pan_y: f32,
     color_argb: u32,
     stroke_size: i32,
 ) {
@@ -715,7 +758,7 @@ pub fn draw_rotated_edges(
     for &(r0, r1) in rotated_edges {
         let (x0, y0) = project_to_canvas(r0, w, h, scale, fov_distance);
         let (x1, y1) = project_to_canvas(r1, w, h, scale, fov_distance);
-        pencil.apply_line(layer, x0, y0, x1, y1, 1.0, 1.0);
+        pencil.apply_line(layer, x0 + pan_x, y0 + pan_y, x1 + pan_x, y1 + pan_y, 1.0, 1.0);
     }
 
     pencil.set_size(prev_size);
@@ -732,6 +775,8 @@ pub fn draw_ground_grid(
     rot_z: f32,
     scale: f32,
     fov_distance: f32,
+    pan_x: f32,
+    pan_y: f32,
     color_argb: u32,
     stroke_size: i32,
 ) {
@@ -754,13 +799,13 @@ pub fn draw_ground_grid(
         let ax1 = Vec3::new(half_extent, 0.0, coord).rotate_xyz_row_order(rot_x, rot_y, rot_z);
         let (x0, y0) = project_to_canvas(ax0, w, h, scale, fov_distance);
         let (x1, y1) = project_to_canvas(ax1, w, h, scale, fov_distance);
-        pencil.apply_line(layer, x0, y0, x1, y1, 1.0, 1.0);
+        pencil.apply_line(layer, x0 + pan_x, y0 + pan_y, x1 + pan_x, y1 + pan_y, 1.0, 1.0);
 
         let az0 = Vec3::new(coord, 0.0, -half_extent).rotate_xyz_row_order(rot_x, rot_y, rot_z);
         let az1 = Vec3::new(coord, 0.0, half_extent).rotate_xyz_row_order(rot_x, rot_y, rot_z);
         let (z0x, z0y) = project_to_canvas(az0, w, h, scale, fov_distance);
         let (z1x, z1y) = project_to_canvas(az1, w, h, scale, fov_distance);
-        pencil.apply_line(layer, z0x, z0y, z1x, z1y, 1.0, 1.0);
+        pencil.apply_line(layer, z0x + pan_x, z0y + pan_y, z1x + pan_x, z1y + pan_y, 1.0, 1.0);
     }
 
     pencil.set_size(prev_size);

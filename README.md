@@ -1,5 +1,5 @@
 <div align="center">
-  <img src="[https://github.com/user-attachments/assets/647992c4-176e-4161-b413-62dcc7ec6968](https://github.com/user-attachments/assets/647992c4-176e-4161-b413-62dcc7ec6968)" width="250">
+  <img src="https://github.com/user-attachments/assets/647992c4-176e-4161-b413-62dcc7ec6968" width="250">
 </div>
 
 <h1 align="center">
@@ -9,10 +9,12 @@
 <div align="center">
   <p><strong>An open-source, professional-grade manga and comic creation studio tailored for Linux.</strong></p>
 
-  <a href="[https://www.gnu.org/licenses/gpl-3.0](https://www.gnu.org/licenses/gpl-3.0)"><img src="[https://img.shields.io/badge/License-GPLv3-blue.svg](https://img.shields.io/badge/License-GPLv3-blue.svg)" alt="License: GPL v3"></a>
-  <a href="[https://openjfx.io/](https://openjfx.io/)"><img src="[https://img.shields.io/badge/JavaFX-21-orange.svg](https://img.shields.io/badge/JavaFX-21-orange.svg)" alt="JavaFX"></a>
-  <img src="[https://img.shields.io/badge/Platform-Linux-green.svg](https://img.shields.io/badge/Platform-Linux-green.svg)" alt="Platform: Linux">
-  <img src="[https://img.shields.io/badge/Stage-Pre--Alpha-red.svg](https://img.shields.io/badge/Stage-Pre--Alpha-red.svg)" alt="Stage: Pre--Alpha">
+  <a href="[https://www.gnu.org/licenses/gpl-3.0](https://www.gnu.org/licenses/gpl-3.0)">
+  <img src="https://img.shields.io/badge/License-GPLv3-blue.svg" alt="License: GPL v3"></a>
+  <a href="[https://openjfx.io/](https://openjfx.io/)">
+    <img src="https://img.shields.io/badge/JavaFX-21-orange.svg" alt="JavaFX"></a>
+  <img src="https://img.shields.io/badge/Platform-Linux-green.svg" alt="Platform: Linux">
+  <img src="https://img.shields.io/badge/Stage-Pre--Alpha-red.svg" alt="Stage: Pre--Alpha">
 </div>
 
 ---
@@ -39,15 +41,15 @@ We are building features that make InkEra stand out as the ultimate open-source 
 
 |                      Home Dashboard & Main Menu                      |                      Main Image Gallery                      |
 | :------------------------------------------------------------------: | :----------------------------------------------------------: |
-| <img src="[https://github.com/user-attachments/assets/7a20203e-9af8-4247-9faf-023c54f992cf](https://github.com/user-attachments/assets/7a20203e-9af8-4247-9faf-023c54f992cf)" width="500"> | <img src="[https://github.com/user-attachments/assets/16b14467-5695-488e-a4ca-1139e4ba2daa](https://github.com/user-attachments/assets/16b14467-5695-488e-a4ca-1139e4ba2daa)" width="500"> |
+| <img src="https://github.com/user-attachments/assets/7a20203e-9af8-4247-9faf-023c54f992cf" width="500"> | <img src="https://github.com/user-attachments/assets/16b14467-5695-488e-a4ca-1139e4ba2daa" width="500"> |
 
 |                      Manga Series Gallery                       |                      Manga Series Detail                       |
 | :-------------------------------------------------------------: | :------------------------------------------------------------: |
-| <img src="[https://github.com/user-attachments/assets/146d0730-2e93-49b2-89ea-00f5ba18a7cb](https://github.com/user-attachments/assets/146d0730-2e93-49b2-89ea-00f5ba18a7cb)" width="500"> | <img src="[https://github.com/user-attachments/assets/36697c85-e4f5-44d5-b8d8-45b6b52cd8fc](https://github.com/user-attachments/assets/36697c85-e4f5-44d5-b8d8-45b6b52cd8fc)" width="500"> |
+| <img src="https://github.com/user-attachments/assets/146d0730-2e93-49b2-89ea-00f5ba18a7cb" width="500"> | <img src="https://github.com/user-attachments/assets/36697c85-e4f5-44d5-b8d8-45b6b52cd8fc" width="500"> |
 
 |                      Chapter & Print Spread Management                      |                      Drawing Engine & Rust Workspace                      |
 | :-------------------------------------------------------------------------: | :-----------------------------------------------------------------------: |
-| <img src="[https://github.com/user-attachments/assets/f8d5e346-8545-4e4f-89c7-178a1352ef7f](https://github.com/user-attachments/assets/f8d5e346-8545-4e4f-89c7-178a1352ef7f)" width="500"> | <img src="[https://github.com/user-attachments/assets/b0f80871-6c2f-486b-8407-fa2a6a537c45](https://github.com/user-attachments/assets/b0f80871-6c2f-486b-8407-fa2a6a537c45)" width="500"> |
+| <img src="https://github.com/user-attachments/assets/f8d5e346-8545-4e4f-89c7-178a1352ef7f" width="500"> | <img src="https://github.com/user-attachments/assets/b0f80871-6c2f-486b-8407-fa2a6a537c45" width="500"> |
 
 |                      3D Scene & Camera Desk                      |                                                                |
 | :--------------------------------------------------------------: | :------------------------------------------------------------: |
