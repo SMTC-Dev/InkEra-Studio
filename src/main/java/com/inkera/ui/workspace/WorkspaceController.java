@@ -176,6 +176,7 @@ public class WorkspaceController implements Initializable {
     private MethodHandle deleteLayerMH, moveLayerMH, savePageMH, loadPageMH, getPageSizeMH;
     private MethodHandle getLayerCountMH, getActiveLayerIndexMH, getLayerVisibilityMH, getLayerOpacityMH, copyLayerNameMH;
     private MethodHandle drawWireframeCubeGuideMH;
+    private MethodHandle renderI3dToNewLayerMH;
 
     private Path currentPagePath;
 
@@ -255,7 +256,7 @@ public class WorkspaceController implements Initializable {
         if (bucketToolBtn != null) bucketToolBtn.setOnAction(e -> selectTool(ActiveTool.BUCKET));
         if (undoBtn != null) undoBtn.setOnAction(e -> performUndo());
         if (redoBtn != null) redoBtn.setOnAction(e -> performRedo());
-        if (cubeGuideBtn != null) cubeGuideBtn.setOnAction(e -> drawTestCubeGuide());
+        if (cubeGuideBtn != null) cubeGuideBtn.setOnAction(e -> promptAndImportInk3dGuide());
 
         if (brushSizeSlider != null) {
             brushSizeSlider.valueProperty().addListener((obs, oldVal, newVal) -> {
@@ -286,40 +287,53 @@ public class WorkspaceController implements Initializable {
         selectTool(ActiveTool.PENCIL);
     }
 
-    private void drawTestCubeGuide() {
-        if (drawWireframeCubeGuideMH == null || engineHandle == null || pixelSegment == null) {
+    private void promptAndImportInk3dGuide() {
+        if (renderI3dToNewLayerMH == null || engineHandle == null || pixelSegment == null) {
             return;
         }
-        try {
-            float halfSize = 1.0f;
-            float rotX = 0.4f;
-            float rotY = 0.7f;
-            float rotZ = 0.2f;
-            float scale = Math.min(canvasWidth, canvasHeight) * 0.18f;
-            float fovDistance = 5.0f;
-            int colorArgb = 0xFFFF8800; // #FF8800 rehber rengi
-            int strokeSize = Math.max(2, currentBrushSize / 2);
 
-            boolean drawn = (boolean) drawWireframeCubeGuideMH.invokeExact(
+        FileChooser chooser = new FileChooser();
+        chooser.setTitle("3D Rehber Seç (.ink3d)");
+        chooser.getExtensionFilters().add(
+            new FileChooser.ExtensionFilter("InkEra 3D Sahnesi (*.ink3d)", "*.ink3d")
+        );
+
+        Path threeDDir = Path.of(System.getProperty("user.home"), ".config", "inkera", "3d");
+        if (Files.isDirectory(threeDDir)) {
+            chooser.setInitialDirectory(threeDDir.toFile());
+        }
+
+        File selected = chooser.showOpenDialog(infiniteWorkspace.getScene().getWindow());
+        if (selected == null) return;
+
+        String layerTitle = "3D: " + selected.getName().replaceFirst("(?i)\\.ink3d$", "");
+        int lineColor = currentColorArgb;
+        int lightColor = 0xFFCCCCCC;
+        int stroke = 2;
+
+        try (Arena tmpArena = Arena.ofConfined()) {
+            MemorySegment pathSeg = tmpArena.allocateFrom(selected.getAbsolutePath());
+            MemorySegment nameSeg = tmpArena.allocateFrom(layerTitle);
+
+            boolean ok = (boolean) renderI3dToNewLayerMH.invokeExact(
                 engineHandle,
                 pixelSegment,
                 canvasWidth,
                 canvasHeight,
-                halfSize,
-                rotX,
-                rotY,
-                rotZ,
-                scale,
-                fovDistance,
-                colorArgb,
-                strokeSize
+                pathSeg,
+                nameSeg,
+                lineColor,
+                lightColor,
+                stroke
             );
-            if (drawn) {
+            if (ok) {
+                syncLayerUIFromNative();
                 needsRender = true;
                 markDirty(true);
+                AppLogger.info("3D rehber yeni katman olarak eklendi: " + layerTitle);
             }
         } catch (Throwable t) {
-            AppLogger.error("3D küp rehberi çizilemedi.", t);
+            AppLogger.error(".ink3d rehberi tuvale aktarılamadı.", t);
         }
     }
 
@@ -1085,6 +1099,22 @@ public class WorkspaceController implements Initializable {
                     ValueLayout.JAVA_FLOAT,   // fovDistance
                     ValueLayout.JAVA_INT,     // colorArgb
                     ValueLayout.JAVA_INT      // strokeSize
+                )
+            );
+
+            renderI3dToNewLayerMH = linker.downcallHandle(
+                lookup.find("renderI3dToNewLayer").orElseThrow(),
+                FunctionDescriptor.of(
+                    ValueLayout.JAVA_BOOLEAN,
+                    ValueLayout.ADDRESS,  // engineHandle
+                    ValueLayout.ADDRESS,  // pixelBuffer
+                    ValueLayout.JAVA_INT, // width
+                    ValueLayout.JAVA_INT, // height
+                    ValueLayout.ADDRESS,  // filePath
+                    ValueLayout.ADDRESS,  // layerName
+                    ValueLayout.JAVA_INT, // lineColorArgb
+                    ValueLayout.JAVA_INT, // lightColorArgb
+                    ValueLayout.JAVA_INT  // strokeSize
                 )
             );
 

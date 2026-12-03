@@ -19,6 +19,7 @@
   - **Binary `.ink3d` Formatı (`i3d_format.rs`) ve Klasörlü 3D Galeri (`ThreeDGalleryController`):** Eski JSON tabanlı `.i3d` yapısı `zlib` sıkıştırmalı ikili `I3D2` formatına (`.ink3d`) taşındı; `~/.config/inkera/3d/` altında iç içe klasör/grup oluşturma ve gezinti desteği eklendi.
   - **Proxy/LOD Hızlı Önizleme ve Alt-Orta Toast (`ThreeDEditorWindow`, `style.css`):** Fare sürükleme/scroll sırasında 12 bin kenarlık hafif proxy ile akıcı hareket, bırakıldığında alt-ortada `ProgressBar` toast'ı ile tam detay (Z-Buffer) geçişi eklendi.
   - **Genişletilmiş 3D Kontrolleri ve GLB/OBJ Desteği (`mesh_loader.rs`, `ThreeDEditorWindow`):** GLB `byteStride`/sıra bağımsız okuma düzeltildi ve Wavefront `.obj` (çokgen fan triangülasyonu + negatif indeks destekli) eklendi; orta tıkla kamera taşıma (pan), çizgi kalınlığı, ayrı çizgi/ışık materyali renk seçicileri ve tüm slider'lara sayısal giriş kutuları eklendi.
+  - **2D Çizim Ekranına `.ink3d` Rehber Aktarımı (`WorkspaceController`, `renderI3dToNewLayer`):** Sağ araç çubuğundaki 3D rehber butonu (`cubeGuideBtn`) doğrudan `~/.config/inkera/3d/` klasöründen `.ink3d` seçip aktif tuval çözünürlüğüne orantılı şekilde yeni bir şeffaf katmana (`3D: ...`) aktaracak hale getirildi.
 
 - **Düzeltilenler / Optimizasyonlar**
   - **Ön-Hesaplanmış Silüet Adayları (`mesh_loader.rs` & `lib.rs`):** Her karede yeniden kurulan `HashMap` kaldırıldı; komşu üçgen normalleri model yüklenirken tek seferde `SilhouetteCandidate` listesine çıkarılarak kare başına silüet taraması `O(N)` düz döngüye indirildi.

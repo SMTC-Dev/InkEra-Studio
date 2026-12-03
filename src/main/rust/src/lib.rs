@@ -1539,3 +1539,198 @@ pub extern "C" fn loadI3dScene(
         }
     })
 }
+
+#[no_mangle]
+pub extern "C" fn renderI3dToNewLayer(
+    engine_handle: InkEraEngineHandle,
+    pixel_buffer: *mut u32,
+    width: i32,
+    height: i32,
+    file_path: *const c_char,
+    layer_name: *const c_char,
+    line_color_argb: u32,
+    light_color_argb: u32,
+    stroke_size: i32,
+) -> bool {
+    ffi_guard(false, || {
+        if pixel_buffer.is_null() {
+            return false;
+        }
+        let Some(path_str) = (unsafe { cstr_to_str(file_path) }) else {
+            return false;
+        };
+        let name_str = (unsafe { cstr_to_str(layer_name) })
+            .filter(|s| !s.is_empty())
+            .unwrap_or("3D Rehber");
+
+        unsafe {
+            let Some(engine) = engine_from_handle(engine_handle) else {
+                return false;
+            };
+
+            let scene = match i3d_format::load_i3d_file(path_str) {
+                Ok(s) => s,
+                Err(err) => {
+                    eprintln!("[InkEra][Rust][ERROR] Workspace .ink3d yüklenemedi: {}", err);
+                    return false;
+                }
+            };
+
+            engine.layer_manager.push_undo_state();
+            if !engine.layer_manager.add_layer(name_str.to_string()) {
+                return false;
+            }
+
+            let InkEraEngine {
+                layer_manager,
+                pencil,
+                zbuf,
+                silhouette_buf,
+                ..
+            } = engine;
+
+            let Some(active_layer) = layer_manager.get_active_layer_mut() else {
+                return false;
+            };
+
+            let m = scene.meta;
+            let show_grid = (m.flags & 1) != 0;
+            let show_back_lines = (m.flags & 2) != 0;
+            let show_light_surface = !show_back_lines && ((m.flags & 4) != 0);
+
+            // 1280x800 3D editör ölçeğini mevcut çizim tuvaline (örn. A4 2480x3508) orantıla
+            let canvas_scale = (width.min(height) as f32) / 800.0;
+            let final_scale = m.scale * canvas_scale;
+            let final_stroke = ((stroke_size.clamp(1, 10) as f32) * canvas_scale)
+                .round()
+                .clamp(1.0, 12.0) as i32;
+
+            if show_grid {
+                mesh_loader::draw_ground_grid(
+                    active_layer,
+                    pencil,
+                    m.grid_half_extent,
+                    m.grid_spacing,
+                    m.rot_x,
+                    m.rot_y,
+                    m.rot_z,
+                    final_scale,
+                    m.fov_distance,
+                    0.0,
+                    0.0,
+                    0x886E_737B,
+                    (canvas_scale.round() as i32).clamp(1, 4),
+                );
+            }
+
+            if show_back_lines {
+                if !scene.silhouette_candidates.is_empty() {
+                    mesh_loader::fill_rotated_silhouette_edges(
+                        &scene.silhouette_candidates,
+                        m.rot_x,
+                        m.rot_y,
+                        m.rot_z,
+                        silhouette_buf,
+                    );
+                    mesh_loader::draw_rotated_edges(
+                        active_layer,
+                        pencil,
+                        silhouette_buf,
+                        final_scale,
+                        m.fov_distance,
+                        0.0,
+                        0.0,
+                        line_color_argb,
+                        final_stroke,
+                    );
+                }
+                if !scene.edges.is_empty() {
+                    mesh_loader::draw_mesh_guide(
+                        active_layer,
+                        pencil,
+                        &scene.edges,
+                        m.rot_x,
+                        m.rot_y,
+                        m.rot_z,
+                        final_scale,
+                        m.fov_distance,
+                        0.0,
+                        0.0,
+                        line_color_argb,
+                        final_stroke,
+                    );
+                }
+            } else {
+                let needed = buffer_len(width, height);
+                if zbuf.len() != needed {
+                    zbuf.resize(needed, f32::NEG_INFINITY);
+                } else {
+                    zbuf.fill(f32::NEG_INFINITY);
+                }
+
+                if !scene.triangles.is_empty() {
+                    rasterize_triangles_zbuffer(
+                        active_layer,
+                        zbuf,
+                        &scene.triangles,
+                        m.rot_x,
+                        m.rot_y,
+                        m.rot_z,
+                        final_scale,
+                        m.fov_distance,
+                        0.0,
+                        0.0,
+                        show_light_surface,
+                        m.light_density,
+                        light_color_argb,
+                    );
+
+                    if !scene.silhouette_candidates.is_empty() {
+                        mesh_loader::fill_rotated_silhouette_edges(
+                            &scene.silhouette_candidates,
+                            m.rot_x,
+                            m.rot_y,
+                            m.rot_z,
+                            silhouette_buf,
+                        );
+                        draw_z_tested_edges(
+                            active_layer,
+                            zbuf,
+                            silhouette_buf,
+                            final_scale,
+                            m.fov_distance,
+                            0.0,
+                            0.0,
+                            line_color_argb,
+                            final_stroke,
+                        );
+                    }
+                }
+
+                if !scene.edges.is_empty() {
+                    draw_z_tested_unrotated_edges(
+                        active_layer,
+                        zbuf,
+                        &scene.edges,
+                        m.rot_x,
+                        m.rot_y,
+                        m.rot_z,
+                        final_scale,
+                        m.fov_distance,
+                        0.0,
+                        0.0,
+                        line_color_argb,
+                        final_stroke,
+                    );
+                }
+            }
+
+            layer_manager.render(pixel_buffer, buffer_len(width, height));
+            eprintln!(
+                "[InkEra][Rust] .ink3d yeni katmana aktarıldı: '{}' ({})",
+                name_str, path_str
+            );
+            true
+        }
+    })
+}
