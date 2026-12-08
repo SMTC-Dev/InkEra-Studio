@@ -570,6 +570,24 @@ pub extern "C" fn getBrushSize(engine_handle: InkEraEngineHandle) -> i32 {
 }
 
 #[no_mangle]
+pub extern "C" fn setBrushParams(
+    engine_handle: InkEraEngineHandle,
+    hardness: f32,
+    spacing_ratio: f32,
+    opacity: f32,
+    min_size_ratio: f32,
+    grain: f32,
+) {
+    ffi_guard((), || unsafe {
+        if let Some(engine) = engine_from_handle(engine_handle) {
+            engine
+                .pencil
+                .set_params(hardness, spacing_ratio, opacity, min_size_ratio, grain);
+        }
+    });
+}
+
+#[no_mangle]
 pub extern "C" fn usePencil(
     engine_handle: InkEraEngineHandle,
     pixel_buffer: *mut u32,

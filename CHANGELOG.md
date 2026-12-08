@@ -8,6 +8,18 @@
 
 ---
 
+## 2026-12-08
+
+- **Eklenenler**
+  - **Parametrik Fırça ve Silgi Motoru (`src/main/rust/src/tool.rs`, `lib.rs`):** Fırça ucuna sertlik (`hardness` + *smoothstep* geçişi), adım aralığı (`spacing_ratio`), opaklık (`opacity`), minimum basınç oranı (`min_size_ratio`) ve deterministik kağıt dokusu (`grain`) parametreleri ile `setBrushParams` FFI bağlaması eklendi; silgi aracının aktif fırça ucunun form ve doku ayarlarını ortak kullanması sağlandı.
+  - **`.inkbrush` Preset Sistemi (`BrushService.java`):** `~/.config/inkera/brushes/presets/` dizinini kategori bazlı tarayan ve ilk açılışta 5 varsayılan fırçayı (`G-Pen Classic`, `Maru-Pen İnce`, `Kurşun Kalem 2B`, `Kömür (Charcoal)`, `Yumuşak Fırça`) QR paylaşımına uygun hafif JSON formatında oluşturan servis eklendi.
+  - **Çizim Ekranı Fırça / Silgi Seçici (`WorkspaceController`, `workspace_main.fxml`):** Sol araç paneline `.inkbrush` önayar seçici eklendi ve hız tabanlı basınç hassasiyetinin seçili fırça profiline göre dinamik güncellenmesi sağlandı.
+
+- **Düzeltilenler**
+  - **Java Modül Erişimi (`module-info.java`):** Gson'un `.inkbrush` serileştirme/okuma işlemlerinde `InaccessibleObjectException` hatasını gidermek için `com.inkera.services` paketi `com.google.gson` modülüne açıldı.
+
+---
+
 ## 2026-12-03
 
 - **Eklenenler**

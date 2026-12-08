@@ -54,6 +54,11 @@
             </HBox>
 
             <VBox spacing="16" style="-fx-padding: 16;">
+                <!-- FIRÇA / SİLGİ UCU SEÇİCİ -->
+                <VBox spacing="6">
+                    <Label text="Fırça / Silgi Ucu (.inkbrush)" style="-fx-text-fill: #ccc; -fx-font-size: 12px; -fx-font-weight: bold;" />
+                    <ComboBox fx:id="brushPresetCombo" maxWidth="Infinity" style="-fx-background-color: #3c3f41;" />
+                </VBox>
                 <!-- FIRÇA BOYUTU -->
                 <VBox spacing="8">
                     <HBox alignment="CENTER_LEFT">

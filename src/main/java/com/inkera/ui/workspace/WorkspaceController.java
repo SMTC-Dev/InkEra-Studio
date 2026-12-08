@@ -1,5 +1,6 @@
 package com.inkera.ui.workspace;
 
+import com.inkera.services.BrushService;
 import com.inkera.util.AppLogger;
 import com.inkera.util.ThumbnailGenerator;
 
@@ -10,6 +11,7 @@ import javafx.fxml.FXML;
 import javafx.fxml.Initializable;
 import javafx.geometry.Pos;
 import javafx.scene.control.Button;
+import javafx.scene.control.ComboBox;
 import javafx.scene.control.ColorPicker;
 import javafx.scene.control.Label;
 import javafx.scene.control.ListCell;
@@ -123,6 +125,10 @@ public class WorkspaceController implements Initializable {
     @FXML private ListView<LayerData> layerListView;
     @FXML private Button addLayerBtn;
     @FXML private Button exportPngBtn;
+
+    @FXML private ComboBox<BrushService.BrushPreset> brushPresetCombo;
+    private MethodHandle setBrushParamsMH;
+    private float currentSpeedSensitivity = 0.12f;
 
     private boolean isLeftOpen = false;
     private boolean isRightOpen = false;
@@ -265,6 +271,19 @@ public class WorkspaceController implements Initializable {
             });
         }
 
+        if (brushPresetCombo != null) {
+            var presets = BrushService.loadAllPresets();
+            brushPresetCombo.getItems().setAll(presets);
+            brushPresetCombo.setOnAction(e -> {
+                BrushService.BrushPreset p = brushPresetCombo.getValue();
+                if (p != null) applyBrushPreset(p);
+            });
+            if (!presets.isEmpty()) {
+                brushPresetCombo.getSelectionModel().selectFirst();
+                applyBrushPreset(presets.get(0));
+            }
+        }
+
         if (sizePreset2Btn != null) sizePreset2Btn.setOnAction(e -> applyBrushSize(2, true));
         if (sizePreset6Btn != null) sizePreset6Btn.setOnAction(e -> applyBrushSize(6, true));
         if (sizePreset15Btn != null) sizePreset15Btn.setOnAction(e -> applyBrushSize(15, true));
@@ -379,6 +398,26 @@ public class WorkspaceController implements Initializable {
                 setBrushSizeMH.invokeExact(engineHandle, clamped);
             } catch (Throwable t) {
                 AppLogger.error("Fırça boyutu native motora iletilemedi.", t);
+            }
+        }
+    }
+
+    private void applyBrushPreset(BrushService.BrushPreset p) {
+        this.currentSpeedSensitivity = p.speedSensitivity;
+        applyBrushSize(p.size, true);
+        if (engineHandle != null && setBrushParamsMH != null) {
+            try {
+                setBrushParamsMH.invokeExact(
+                    engineHandle,
+                    p.hardness,
+                    p.spacing,
+                    p.opacity,
+                    p.minSizeRatio,
+                    p.grain
+                );
+                AppLogger.info("Fırça preset uygulandı: " + p.name);
+            } catch (Throwable t) {
+                AppLogger.error("Fırça parametreleri native motora aktarılamadı.", t);
             }
         }
     }
@@ -946,7 +985,7 @@ public class WorkspaceController implements Initializable {
         double dist = Math.hypot(endX - startX, endY - startY);
         double velocity = dist / (timeDiffNs / 1_000_000.0); // px/ms
 
-        float targetPressure = 1.0f - (float) Math.min(0.85, velocity * 0.12);
+        float targetPressure = 1.0f - (float) Math.min(0.85, velocity * currentSpeedSensitivity);
         float smoothPressure = lastPressure * 0.65f + targetPressure * 0.35f;
         return Math.max(0.1f, Math.min(1.0f, smoothPressure));
     }
@@ -1064,6 +1103,7 @@ public class WorkspaceController implements Initializable {
             clearCanvasMH = linker.downcallHandle(lookup.find("clearCanvas").orElseThrow(), FunctionDescriptor.ofVoid(ValueLayout.ADDRESS, ValueLayout.ADDRESS, ValueLayout.JAVA_INT, ValueLayout.JAVA_INT, ValueLayout.JAVA_INT));
             setBrushSizeMH = linker.downcallHandle(lookup.find("setBrushSize").orElseThrow(), FunctionDescriptor.ofVoid(ValueLayout.ADDRESS, ValueLayout.JAVA_INT));
             getBrushSizeMH = linker.downcallHandle(lookup.find("getBrushSize").orElseThrow(), FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS));
+            setBrushParamsMH = linker.downcallHandle(lookup.find("setBrushParams").orElseThrow(), FunctionDescriptor.ofVoid(ValueLayout.ADDRESS, ValueLayout.JAVA_FLOAT, ValueLayout.JAVA_FLOAT, ValueLayout.JAVA_FLOAT, ValueLayout.JAVA_FLOAT, ValueLayout.JAVA_FLOAT));
             addNewLayerMH = linker.downcallHandle(lookup.find("addNewLayer").orElseThrow(), FunctionDescriptor.of(ValueLayout.JAVA_BOOLEAN, ValueLayout.ADDRESS, ValueLayout.ADDRESS, ValueLayout.JAVA_INT, ValueLayout.JAVA_INT));
             setActiveLayerMH = linker.downcallHandle(lookup.find("setActiveLayer").orElseThrow(), FunctionDescriptor.of(ValueLayout.JAVA_BOOLEAN, ValueLayout.ADDRESS, ValueLayout.JAVA_INT));
             usePencilMH = linker.downcallHandle(lookup.find("usePencil").orElseThrow(), FunctionDescriptor.ofVoid(ValueLayout.ADDRESS, ValueLayout.ADDRESS, ValueLayout.JAVA_INT, ValueLayout.JAVA_INT, ValueLayout.JAVA_INT, ValueLayout.JAVA_INT, ValueLayout.JAVA_FLOAT, ValueLayout.JAVA_INT, ValueLayout.JAVA_INT, ValueLayout.JAVA_FLOAT, ValueLayout.JAVA_INT));
@@ -1131,6 +1171,9 @@ public class WorkspaceController implements Initializable {
             engineHandle = (MemorySegment) createEngineMH.invokeExact(width, height);
             if (engineHandle == null || engineHandle.address() == 0) return false;
             if (setBrushSizeMH != null) setBrushSizeMH.invokeExact(engineHandle, currentBrushSize);
+            if (brushPresetCombo != null && brushPresetCombo.getValue() != null) {
+                applyBrushPreset(brushPresetCombo.getValue());
+            }
             return true;
         } catch (Throwable t) {
             engineHandle = null;

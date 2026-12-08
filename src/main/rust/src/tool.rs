@@ -5,6 +5,20 @@ pub struct Pencil {
     size: i32,
     current_pressure: f32,
     dist_accumulator: f32,
+    hardness: f32,
+    spacing_ratio: f32,
+    opacity: f32,
+    min_size_ratio: f32,
+    grain: f32,
+}
+
+#[inline]
+fn pixel_grain_noise(x: i32, y: i32) -> f32 {
+    let mut h = (x.wrapping_mul(374_761_393))
+        .wrapping_add(y.wrapping_mul(668_265_263)) as u32;
+    h = (h ^ (h >> 13)).wrapping_mul(1_274_126_177);
+    h ^= h >> 16;
+    (h & 0xFFFF) as f32 / 65535.0
 }
 
 impl Pencil {
@@ -14,6 +28,11 @@ impl Pencil {
             size: 6,
             current_pressure: 1.0,
             dist_accumulator: 0.0,
+            hardness: 0.92,
+            spacing_ratio: 0.10,
+            opacity: 1.0,
+            min_size_ratio: 0.15,
+            grain: 0.0,
         }
     }
 
@@ -37,20 +56,44 @@ impl Pencil {
         self.current_pressure = p.clamp(0.0, 1.0);
     }
 
+    #[inline]
+    pub fn set_params(
+        &mut self,
+        hardness: f32,
+        spacing_ratio: f32,
+        opacity: f32,
+        min_size_ratio: f32,
+        grain: f32,
+    ) {
+        self.hardness = hardness.clamp(0.05, 1.0);
+        self.spacing_ratio = spacing_ratio.clamp(0.04, 1.0);
+        self.opacity = opacity.clamp(0.05, 1.0);
+        self.min_size_ratio = min_size_ratio.clamp(0.05, 1.0);
+        self.grain = grain.clamp(0.0, 1.0);
+    }
+
     pub fn apply(&mut self, layer: &mut Layer, cx: i32, cy: i32) {
-        let dynamic_size = ((self.size as f32) * self.current_pressure).max(1.0) as i32;
-        let radius = (dynamic_size as f32) / 2.0;
+        let effective_pressure =
+            self.min_size_ratio + (1.0 - self.min_size_ratio) * self.current_pressure;
+        let dynamic_size = ((self.size as f32) * effective_pressure).max(1.0);
+        let radius = dynamic_size / 2.0;
 
         if radius <= 0.5 {
-            layer.set_pixel(cx, cy, self.color);
+            if self.color != 0x0000_0000 {
+                layer.set_pixel(cx, cy, self.color);
+            } else {
+                layer.set_pixel(cx, cy, 0x0000_0000);
+            }
             return;
         }
 
         let int_radius = radius.ceil() as i32;
         let r2 = radius * radius;
+        let inner_r = radius * self.hardness;
+        let feather_span = (radius - inner_r).max(1.0);
 
         let src_color = self.color;
-        let src_base_a = ((src_color >> 24) & 0xFF) as f32;
+        let src_base_a = (((src_color >> 24) & 0xFF) as f32) * self.opacity;
         let src_r = ((src_color >> 16) & 0xFF) as f32;
         let src_g = ((src_color >> 8) & 0xFF) as f32;
         let src_b = (src_color & 0xFF) as f32;
@@ -61,21 +104,34 @@ impl Pencil {
                 let dist_sq = (dx * dx + dy * dy) as f32;
                 if dist_sq <= r2 {
                     let dist = dist_sq.sqrt();
-                    let mut alpha_factor = 1.0_f32;
+                    let mut alpha_factor = if dist <= inner_r {
+                        1.0_f32
+                    } else {
+                        ((radius - dist) / feather_span).clamp(0.0, 1.0)
+                    };
 
-                    if radius > 1.0 && dist >= radius - 1.0 {
-                        alpha_factor = (radius - dist).clamp(0.0, 1.0);
+                    // Yumuşak fırça geçişi (smoothstep)
+                    if self.hardness < 0.9 && alpha_factor > 0.0 && alpha_factor < 1.0 {
+                        alpha_factor = alpha_factor * alpha_factor * (3.0 - 2.0 * alpha_factor);
                     }
 
-                    if alpha_factor > 0.02 {
-                        let px = cx + dx;
-                        let py = cy + dy;
+                    let px = cx + dx;
+                    let py = cy + dy;
+
+                    // Kurşun kalem / kömür kağıt dokusu (grain)
+                    if self.grain > 0.01 {
+                        let n = pixel_grain_noise(px, py);
+                        alpha_factor *= 1.0 - self.grain * (1.0 - n);
+                    }
+
+                    if alpha_factor > 0.015 {
                         let existing = layer.get_pixel(px, py);
                         let dst_a = (existing >> 24) & 0xFF;
 
                         if is_eraser {
                             if dst_a > 0 {
-                                let new_a_f = (dst_a as f32) * (1.0 - alpha_factor);
+                                let erase_strength = (alpha_factor * self.opacity).clamp(0.0, 1.0);
+                                let new_a_f = (dst_a as f32) * (1.0 - erase_strength);
                                 let mut new_a = new_a_f.clamp(0.0, 255.0) as u32;
                                 if new_a < 5 {
                                     new_a = 0;
@@ -140,8 +196,10 @@ impl Pencil {
             return;
         }
 
-        let current_size = (self.size as f32) * ((pressure_start + pressure_end) / 2.0);
-        let spacing = (current_size * 0.1).max(0.5);
+        let avg_p = (pressure_start + pressure_end) * 0.5;
+        let eff_p = self.min_size_ratio + (1.0 - self.min_size_ratio) * avg_p;
+        let current_size = (self.size as f32) * eff_p;
+        let spacing = (current_size * self.spacing_ratio).max(0.5);
 
         let mut distance_to_next_stamp = spacing - self.dist_accumulator;
 
