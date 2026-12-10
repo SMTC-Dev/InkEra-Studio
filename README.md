@@ -1,5 +1,8 @@
 <div align="center">
+<!--  
   <img src="https://github.com/user-attachments/assets/647992c4-176e-4161-b413-62dcc7ec6968" width="250">
+-->
+  <img src="https://github.com/user-attachments/assets/6c797c99-c2ab-4e12-884d-a5afa75c3e85" width="250">
 </div>
 
 <h1 align="center">
